@@ -61,7 +61,7 @@ export function createSakuraExtension(
 
     pi.on("tool_call", async (event) => {
       const input = isRecord(event?.input) ? event.input : {};
-      if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspaceRealPath, input)) {
+      if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspacePath, workspaceRealPath, input)) {
         return { block: true, reason: "File paths must remain within the Sakura workspace" };
       }
 
@@ -73,7 +73,7 @@ export function createSakuraExtension(
       if ((event.toolName === "edit" || event.toolName === "write") && !event.isError && isRecord(event.input)) {
         const path = event.input.path;
         if (typeof path === "string") {
-          const relativePath = await workspaceRelativePath(workspaceRealPath, path);
+          const relativePath = await workspaceRelativePath(workspacePath, workspaceRealPath, path);
           if (relativePath) await coordinator.recordChangedFile(relativePath);
         }
       }
@@ -90,22 +90,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function hasWorkspacePaths(
+  workspacePath: string,
   workspaceRealPath: Promise<string>,
   input: Record<string, unknown>,
 ): Promise<boolean> {
   const paths = [input.path, input.cwd].filter((value): value is string => typeof value === "string");
-  return Promise.all(paths.map((path) => isWorkspacePath(workspaceRealPath, path)))
+  return Promise.all(paths.map((path) => isWorkspacePath(workspacePath, workspaceRealPath, path)))
     .then((checks) => checks.every(Boolean));
 }
 
-async function isWorkspacePath(workspaceRealPath: Promise<string>, path: string): Promise<boolean> {
-  const root = await workspaceRealPath;
-  const candidate = resolve(root, path);
-  if (!isWithinWorkspace(root, candidate)) return false;
-
-  const existingAncestor = await nearestExistingAncestor(candidate);
-  if (!existingAncestor) return false;
-  return isWithinWorkspace(root, await realpath(existingAncestor));
+async function isWorkspacePath(workspacePath: string, workspaceRealPath: Promise<string>, path: string): Promise<boolean> {
+  return (await resolveWorkspaceTarget(workspacePath, workspaceRealPath, path)) !== undefined;
 }
 
 async function nearestExistingAncestor(path: string): Promise<string | undefined> {
@@ -128,9 +123,24 @@ export function isWithinWorkspace(root: string, path: string): boolean {
   return pathRelative === "" || (!isAbsolute(pathRelative) && pathRelative !== ".." && !pathRelative.startsWith(`..${sep}`));
 }
 
-async function workspaceRelativePath(workspaceRealPath: Promise<string>, path: string): Promise<string | undefined> {
-  const root = await workspaceRealPath;
-  const candidate = resolve(root, path);
-  if (!await isWorkspacePath(workspaceRealPath, path)) return undefined;
-  return relative(root, candidate) || ".";
+async function workspaceRelativePath(workspacePath: string, workspaceRealPath: Promise<string>, path: string): Promise<string | undefined> {
+  const target = await resolveWorkspaceTarget(workspacePath, workspaceRealPath, path);
+  const root = await workspaceRealPath.catch(() => undefined);
+  return target && root ? relative(root, target) || "." : undefined;
+}
+
+async function resolveWorkspaceTarget(
+  workspacePath: string,
+  workspaceRealPath: Promise<string>,
+  path: string,
+): Promise<string | undefined> {
+  const candidate = resolve(workspacePath, path);
+  const existingAncestor = await nearestExistingAncestor(candidate);
+  if (!existingAncestor) return undefined;
+
+  const root = await workspaceRealPath.catch(() => undefined);
+  if (!root) return undefined;
+  const realAncestor = await realpath(existingAncestor).catch(() => undefined);
+  if (!realAncestor || !isWithinWorkspace(root, realAncestor)) return undefined;
+  return resolve(realAncestor, relative(existingAncestor, candidate));
 }

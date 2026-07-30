@@ -154,6 +154,32 @@ test("workspace containment accepts dot-prefixed descendants without accepting s
   assert.equal(isWithinWorkspace("/workspace", "/elsewhere/file.ts"), false);
 });
 
+test("workspace aliases permit absolute internal paths and record normalized changes", { skip: process.platform === "win32" }, async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-real-workspace-"));
+  const alias = `${workspace}-alias`;
+  const changedFiles: string[] = [];
+  await mkdir(join(workspace, "src"));
+  await writeFile(join(workspace, "src", "existing.ts"), "export {};\n");
+  await symlink(workspace, alias);
+
+  try {
+    const harness = createExtensionHarnessWithCoordinator(alias, {
+      recordChangedFile: async (path: string) => { changedFiles.push(path); },
+    });
+    const toolCall = harness.handlers.get("tool_call") as ((event: { toolName: string; input: Record<string, unknown> }) => Promise<{ block?: boolean; reason?: string } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: { toolName: string; isError: boolean; input: Record<string, unknown> }) => Promise<void>);
+
+    assert.equal(await toolCall({ toolName: "read", input: { path: join(alias, "src", "existing.ts") } }), undefined);
+    const newFile = join(alias, "src", "new.ts");
+    assert.equal(await toolCall({ toolName: "write", input: { path: newFile, content: "" } }), undefined);
+    await toolResult({ toolName: "write", isError: false, input: { path: newFile } });
+    assert.deepEqual(changedFiles, ["src/new.ts"]);
+  } finally {
+    await rm(alias, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 function createExtensionHarness(workspace: string): {
   handlers: Map<string, unknown>;
   tools: string[];
