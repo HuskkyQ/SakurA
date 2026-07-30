@@ -50,12 +50,13 @@ export async function scanProject(workspace: string, options: ProjectScanOptions
     if (depth >= maxDepth) return;
 
     const entries = (await readdir(directory, { withFileTypes: true }))
-      .filter((entry) => !(entry.isDirectory() && ignoredDirectories.has(entry.name)))
+      .filter((entry) => !ignoredDirectories.has(entry.name))
       .sort((left, right) => left.name.localeCompare(right.name));
 
     for (let index = 0; index < entries.length; index += 1) {
       if (entryCount >= maxEntries) {
         truncated = true;
+        lines.push(`${prefix}… # 已达到 ${maxEntries} 项限制`);
         return;
       }
 
@@ -70,6 +71,11 @@ export async function scanProject(workspace: string, options: ProjectScanOptions
       entryCount += 1;
 
       if (!isDirectory && manifestNames.has(entry.name)) manifests.push(relativePath);
+      if (entryCount >= maxEntries) {
+        truncated = true;
+        lines.push(`${prefix}… # 已达到 ${maxEntries} 项限制`);
+        return;
+      }
       if (isDirectory && depth < maxDepth) {
         await visit(entryPath, depth + 1, `${prefix}${index === entries.length - 1 ? "    " : "│   "}`);
         if (truncated) return;
@@ -78,8 +84,6 @@ export async function scanProject(workspace: string, options: ProjectScanOptions
   };
 
   await visit(resolvedWorkspace, 0, "");
-  if (truncated) lines.push(`… # 已达到 ${maxEntries} 项限制`);
-
   return {
     workspace: resolvedWorkspace,
     tree: lines.join("\n"),
