@@ -101,28 +101,61 @@ test("rejects malformed states and incomplete implementing states", async () => 
         summary: "x",
         source: "text",
         items: [
-          { id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] },
-          { id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] },
+          { id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] },
+          { id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] },
         ],
         questions: [],
       }),
     implementingState(workspace, {
         summary: "x",
         source: "text",
-        items: [{ id: "NOT-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+        items: [{ id: "NOT-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
         questions: [],
       }),
     implementingState(workspace, {
         summary: "x",
         source: "text",
-        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
         questions: [],
       }, ["BUG-1", "FEATURE-1"]),
+    implementingState(workspace, {
+      summary: "x",
+      source: "text",
+      items: [{ id: "BUG-0", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
+      questions: [],
+    }),
+    implementingState(workspace, {
+      summary: "x",
+      source: "text",
+      items: [{ id: "BUG-01", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
+      questions: [],
+    }),
+    implementingState(workspace, {
+      summary: "x",
+      source: "text",
+      items: [{ id: "BUG-1", kind: "feature", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
+      questions: [],
+    }),
+    implementingState(workspace, {
+      summary: "x",
+      source: "text",
+      items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+      questions: [],
+    }),
     {
       ...implementingState(workspace, {
         summary: "x",
         source: "text",
-        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
+        questions: [{ id: "Q-0", question: "x", hypotheses: ["a"] }],
+      }),
+      stage: "awaiting_requirements_confirmation",
+    },
+    {
+      ...implementingState(workspace, {
+        summary: "x",
+        source: "text",
+        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
         questions: [],
       }),
       requirementsHash: "a".repeat(64),
@@ -134,6 +167,36 @@ test("rejects malformed states and incomplete implementing states", async () => 
       await writeFile(store.pathFor(workspace), JSON.stringify(malformed));
       await assert.rejects(store.load(workspace), /invalid|unsupported/i);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects tampered unsafe text before returning it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-task-store-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(root);
+  const redactedRequirements: RequirementDraft = {
+    summary: "API_KEY=[REDACTED]",
+    source: "text",
+    items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
+    questions: [],
+  };
+  const unsafeState: TaskState = {
+    ...implementingState(workspace, redactedRequirements),
+    requirements: { ...redactedRequirements, summary: "API_KEY=secret-value-123" },
+  };
+
+  try {
+    await writeFile(store.pathFor(workspace), JSON.stringify(unsafeState));
+    await assert.rejects(store.load(workspace), /invalid|unsafe/i);
+
+    await writeFile(store.pathFor(workspace), JSON.stringify({
+      ...intakeState(workspace),
+      stage: "blocked",
+      blockedReason: "API_KEY=blocked-secret-123",
+    }));
+    await assert.rejects(store.load(workspace), /invalid|unsafe/i);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -151,7 +214,7 @@ test("sanitizes blocked reasons and recomputes requirement hashes before saving"
     requirements: {
       summary: "API_KEY=secret-value-123",
       source: "text",
-      items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+      items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: ["ok"] }],
       questions: [],
     },
     requirementsHash: "stale",

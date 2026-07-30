@@ -107,17 +107,31 @@ function isTaskState(value: unknown): value is TaskState {
     return false;
   }
 
-  if (value.stage !== "implementing") {
-    return true;
+  if (typeof value.blockedReason === "string" && value.blockedReason !== sanitizeText(value.blockedReason)) {
+    return false;
   }
 
   const requirements = value.requirements;
   const requirementsHash = value.requirementsHash;
+  if (requirements !== undefined) {
+    if (!isRequirementDraft(requirements)
+      || JSON.stringify(requirements) !== JSON.stringify(sanitizeRequirementDraft(requirements))
+      || requirementsHash !== hashRequirements(requirements)) {
+      return false;
+    }
+  } else if (requirementsHash !== undefined) {
+    return false;
+  }
+
+  if (value.stage !== "implementing") {
+    return true;
+  }
+
   const requirementRevision = value.requirementRevision;
   const confirmedRequirementIds = value.confirmedRequirementIds;
   return isRequirementDraft(requirements)
     && typeof requirementsHash === "string"
-    && requirementsHash === hashRequirements(sanitizeRequirementDraft(requirements))
+    && requirementsHash === hashRequirements(requirements)
     && isNonNegativeInteger(requirementRevision)
     && requirementRevision > 0
     && isStringArray(confirmedRequirementIds)
@@ -140,21 +154,24 @@ function isRequirementDraft(value: unknown): value is RequirementDraft {
 function isRequirementItem(value: unknown): value is RequirementItem {
   return isRecord(value)
     && typeof value.id === "string"
-    && /^(?:BUG|FEATURE|NFR)-\d+$/.test(value.id)
-    && (value.kind === "bug" || value.kind === "feature" || value.kind === "nfr")
+    && hasValidRequirementId(value.id, value.kind)
     && typeof value.title === "string"
     && optionalString(value, "currentBehavior")
     && optionalString(value, "expectedBehavior")
     && optionalString(value, "evidence")
     && isStringArray(value.scope)
-    && isStringArray(value.acceptanceCriteria);
+    && isStringArray(value.acceptanceCriteria)
+    && value.acceptanceCriteria.length > 0;
 }
 
 function isRequirementQuestion(value: unknown): value is RequirementQuestion {
   return isRecord(value)
     && typeof value.id === "string"
+    && /^Q-[1-9][0-9]*$/.test(value.id)
     && typeof value.question === "string"
-    && isStringArray(value.hypotheses);
+    && isStringArray(value.hypotheses)
+    && value.hypotheses.length >= 2
+    && value.hypotheses.length <= 3;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -197,6 +214,13 @@ function hasExactRequirementIds(items: RequirementItem[], confirmedIds: string[]
     && [...confirmed].every((id) => itemIds.has(id));
 }
 
+function hasValidRequirementId(id: string, kind: unknown): boolean {
+  const match = /^(BUG|FEATURE|NFR)-[1-9][0-9]*$/.exec(id);
+  return (match?.[1] === "BUG" && kind === "bug")
+    || (match?.[1] === "FEATURE" && kind === "feature")
+    || (match?.[1] === "NFR" && kind === "nfr");
+}
+
 function sanitizeRequirementItem(item: RequirementItem): RequirementItem {
   const sanitized: RequirementItem = {
     ...item,
@@ -220,7 +244,22 @@ function sanitizeRequirementQuestion(question: RequirementQuestion): Requirement
 
 function sanitizeText(value: string): string {
   return value
-    .replace(/sk-[A-Za-z0-9_-]{10,}/g, "[REDACTED]")
-    .replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret)\s*([:=])\s*[^\s,;]{12,}/gi, "$1$2[REDACTED]")
-    .replace(/\bbearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [REDACTED]");
+    .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
+    .replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password)\s*([:=])\s*([^\s,;]+)/gi,
+      (match, name: string, separator: string, candidate: string) => isCredentialValue(candidate) ? `${name}${separator}[REDACTED]` : match)
+    .replace(/\bbearer\s+([^\s,;]+)/gi,
+      (match, candidate: string) => isCredentialValue(candidate) ? "Bearer [REDACTED]" : match);
+}
+
+function isCredentialValue(value: string): boolean {
+  if (/^(?:<[^>]+>|\$\{[^}]+\}|your[-_a-z]*key)$/i.test(value)) {
+    return false;
+  }
+  if (/^(?:sk-|gh[pousr]_|github_pat_|glpat-)/.test(value)) {
+    return true;
+  }
+  return value.length >= 12 && (
+    (/[0-9]/.test(value) && /[-._~+/=]/.test(value))
+    || (value.length >= 32 && /[A-Za-z]/.test(value) && /[0-9]/.test(value))
+  );
 }

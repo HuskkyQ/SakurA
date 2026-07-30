@@ -155,7 +155,7 @@ test("sanitizes requirement secrets before retaining or persisting them", async 
   const { root, coordinator } = await createCoordinator();
   const draft: RequirementDraft = {
     ...completeDraft,
-    summary: "sk-test-secret-1234567890 API_KEY=secret-value-123 Bearer bearer-secret token: token-secret",
+    summary: "sk-test-secret-1234567890 API_KEY=secret-value-123 Bearer bearer-secret-123 token: token-secret-123",
   };
 
   try {
@@ -163,7 +163,7 @@ test("sanitizes requirement secrets before retaining or persisting them", async 
     const snapshot = coordinator.snapshot;
     const serialized = JSON.stringify(snapshot);
     const persisted = await readFile(new TaskStore(join(root, "tasks")).pathFor(snapshot.workspace), "utf8");
-    for (const secret of ["sk-test-secret-1234567890", "secret-value-123", "bearer-secret", "token-secret"]) {
+    for (const secret of ["sk-test-secret-1234567890", "secret-value-123", "bearer-secret-123", "token-secret-123"]) {
       assert.doesNotMatch(serialized, new RegExp(secret));
       assert.doesNotMatch(persisted, new RegExp(secret));
     }
@@ -194,14 +194,14 @@ test("normalizes all-confirmation input and rejects embedded requirement IDs", a
 
 test("preserves short schema prose while redacting only credential-shaped values", async () => {
   const { root, coordinator } = await createCoordinator();
-  const summary = "token: string; secret=false; access_token: optional; Bearer token text; access_token=long-access-token-123";
+  const summary = "token: string; token: AuthenticationToken; secret=false; secret=environmentVariable; access_token: optional; access_token: OptionalCredential; Bearer token text; Bearer authentication; API_KEY=<placeholder>; access_token=long-access-token-123";
 
   try {
     await coordinator.submitRequirements({ ...completeDraft, summary });
     const snapshot = coordinator.snapshot;
     const persisted = await readFile(new TaskStore(join(root, "tasks")).pathFor(snapshot.workspace), "utf8");
 
-    assert.match(snapshot.requirements?.summary ?? "", /token: string; secret=false; access_token: optional; Bearer token text/);
+    assert.match(snapshot.requirements?.summary ?? "", /token: string; token: AuthenticationToken; secret=false; secret=environmentVariable; access_token: optional; access_token: OptionalCredential; Bearer token text; Bearer authentication; API_KEY=<placeholder>/);
     assert.doesNotMatch(snapshot.requirements?.summary ?? "", /long-access-token-123/);
     assert.doesNotMatch(persisted, /long-access-token-123/);
     assert.equal(snapshot.requirementsHash?.length, 64);
