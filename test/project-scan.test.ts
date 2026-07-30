@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile as execFileCallback } from "node:child_process";
+import { promisify } from "node:util";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 import { scanProject } from "../src/project-analysis/scan.js";
 import { registerProjectTool } from "../src/project-analysis/tool.js";
+
+const execFile = promisify(execFileCallback);
 
 test("scans a deterministic project tree with annotations and manifests", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-project-scan-"));
@@ -25,15 +30,15 @@ test("scans a deterministic project tree with annotations and manifests", async 
   try {
     const result = await scanProject(root);
 
-    assert.equal(result.workspace, root);
+    assert.equal(result.workspace, await realpath(root));
     assert.equal(result.tree, [
-      `${root.split("/").at(-1)!}/`,
+      `${basename(root)}/`,
       "├── AGENTS.md # Agent 项目规则",
       "├── Cargo.toml # Rust 项目配置",
+      "├── README.md # 项目说明",
       "├── go.mod # Go 模块配置",
       "├── package.json # Node 包配置",
       "├── pyproject.toml # Python 项目配置",
-      "├── README.md # 项目说明",
       "└── src/",
       "    └── main.ts",
     ].join("\n"));
@@ -55,7 +60,7 @@ test("marks a nested scan as truncated at the active tree prefix", async () => {
     const result = await scanProject(root, { maxEntries: 2 });
 
     assert.equal(result.tree, [
-      `${root.split("/").at(-1)!}/`,
+      `${basename(root)}/`,
       "└── src/",
       "    ├── a.txt",
       "    … # 已达到 2 项限制",
@@ -76,7 +81,7 @@ test("does not mark an exact entry-limit fit as truncated", async () => {
     const result = await scanProject(root, { maxEntries: 2 });
 
     assert.equal(result.tree, [
-      `${root.split("/").at(-1)!}/`,
+      `${basename(root)}/`,
       "├── a.txt",
       "└── b.txt",
     ].join("\n"));
@@ -99,17 +104,131 @@ test("stops at the configured depth and does not follow symlink directories", as
     const result = await scanProject(root, { maxDepth: 4 });
 
     assert.equal(result.tree, [
-      `${root.split("/").at(-1)!}/`,
+      `${basename(root)}/`,
       "├── actual/",
       "│   └── inside.ts",
-      "├── linked",
       "└── one/",
       "    └── two/",
       "        └── three/",
       "            └── four/",
     ].join("\n"));
-    assert.equal(result.entryCount, 7);
+    assert.equal(result.entryCount, 6);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("validates bounds and handles zero-depth, zero-entry scans", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-project-bounds-"));
+  await writeFile(join(root, "a.txt"), "");
+
+  try {
+    assert.deepEqual(await scanProject(root, { maxDepth: 0 }), {
+      workspace: await realpath(root),
+      tree: `${basename(root)}/`,
+      manifests: [],
+      entryCount: 0,
+      truncated: false,
+      warnings: [],
+      incomplete: false,
+      rawTruncated: false,
+    });
+    assert.deepEqual(await scanProject(root, { maxEntries: 0 }), {
+      workspace: await realpath(root),
+      tree: `${basename(root)}/\n… # 已达到 0 项限制`,
+      manifests: [],
+      entryCount: 0,
+      truncated: true,
+      warnings: [],
+      incomplete: false,
+      rawTruncated: false,
+    });
+    for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await assert.rejects(scanProject(root, { maxDepth: invalid }), /maxDepth/);
+      await assert.rejects(scanProject(root, { maxEntries: invalid }), /maxEntries/);
+    }
+    await assert.rejects(scanProject(join(root, "missing")), /ENOENT/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("omits symlinks and special files without discovering outside manifests", { skip: process.platform === "win32" }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-project-special-"));
+  const outside = await mkdtemp(join(tmpdir(), "sakura-project-outside-"));
+  const fifoPath = join(root, "pipe");
+  const socketPath = join(root, "socket");
+  const server = createServer();
+  await writeFile(join(outside, "package.json"), "{}");
+  await symlink(join(outside, "package.json"), join(root, "package.json"));
+  await symlink("missing-target", join(root, "broken"));
+
+  try {
+    try {
+      await execFile("mkfifo", [fifoPath]);
+    } catch {
+      t.skip("mkfifo is unavailable");
+      return;
+    }
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(socketPath, resolve));
+
+    const result = await scanProject(root);
+    assert.deepEqual(result, {
+      workspace: await realpath(root),
+      tree: `${basename(root)}/`,
+      manifests: [],
+      entryCount: 0,
+      truncated: false,
+      warnings: [],
+      incomplete: false,
+      rawTruncated: false,
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("escapes hostile repository metadata in model-visible output", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-project-hostile-"));
+  const hostileDirectory = "dir\n\u202e\u001b[31m";
+  await mkdir(join(root, hostileDirectory));
+  await writeFile(join(root, hostileDirectory, "package.json"), "{}");
+
+  try {
+    const result = await scanProject(root);
+    assert.deepEqual(result, {
+      workspace: await realpath(root),
+      tree: [
+        `${basename(root)}/`,
+        "└── dir\\n\\u202e\\u001b[31m/",
+        "    └── package.json # Node 包配置",
+      ].join("\n"),
+      manifests: [`${hostileDirectory}/package.json`],
+      entryCount: 2,
+      truncated: false,
+      warnings: [],
+      incomplete: false,
+      rawTruncated: false,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("records inaccessible child directories without failing the root scan", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-project-inaccessible-"));
+  const locked = join(root, "locked");
+  await mkdir(locked);
+  await chmod(locked, 0);
+
+  try {
+    const result = await scanProject(root);
+    assert.deepEqual(result.warnings, ["Skipped an inaccessible entry."]);
+    assert.equal(result.incomplete, true);
+  } finally {
+    await chmod(locked, 0o700);
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -132,15 +251,25 @@ test("registers project inspection without a model-controlled workspace path", a
 
     assert.deepEqual(text, {
       type: "text",
-      text: `${root.split("/").at(-1)!}/\n└── README.md # 项目说明\n\nManifests: (none)\nEntries: 1; truncated: false`,
+      text: `${basename(root)}/\n└── README.md # 项目说明\n\nUntrusted repository metadata\nManifests: (none)\nEntries: 1; truncated: false\nStatus: incomplete: false; rawTruncated: false\nWarnings: (none)`,
     });
     assert.deepEqual(result.details, {
-      workspace: root,
-      tree: `${root.split("/").at(-1)!}/\n└── README.md # 项目说明`,
+      workspace: await realpath(root),
+      tree: `${basename(root)}/\n└── README.md # 项目说明`,
       manifests: [],
       entryCount: 1,
       truncated: false,
+      warnings: [],
+      incomplete: false,
+      rawTruncated: false,
     });
+
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(
+      registered!.execute("call-2", {}, controller.signal, undefined, {} as never),
+      { name: "AbortError" },
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
