@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { RequirementDraft, RequirementItem, RequirementQuestion, TaskState } from "./types.js";
+import type { InFlightMutation, RequirementDraft, RequirementItem, RequirementQuestion, TaskState } from "./types.js";
 
 interface LockOptions {
   realpath: boolean;
@@ -93,6 +93,7 @@ export class TaskStore {
       },
     });
 
+    let committed = false;
     try {
       const currentState = await this.load(state.workspace);
       if (taskStateToken(currentState) !== taskStateToken(expectedState)) {
@@ -103,12 +104,20 @@ export class TaskStore {
       try {
         await writeFile(temporaryPath, `${JSON.stringify(sanitizedState, null, 2)}\n`, { mode: 0o600 });
         await rename(temporaryPath, filePath);
+        committed = true;
         await chmod(filePath, 0o600).catch(() => undefined);
       } finally {
         await unlink(temporaryPath).catch(() => undefined);
       }
     } finally {
-      await release();
+      try {
+        await release();
+      } catch (error) {
+        if (!committed
+          || taskStateToken(await this.load(state.workspace)) !== taskStateToken(sanitizedState)) {
+          throw error;
+        }
+      }
     }
   }
 }
@@ -145,6 +154,9 @@ export function sanitizeTaskState(state: TaskState): TaskState {
   }
   if (state.blockedReason !== undefined) {
     sanitized.blockedReason = sanitizeText(state.blockedReason);
+  }
+  if (state.inFlightMutation !== undefined) {
+    sanitized.inFlightMutation = structuredClone(state.inFlightMutation);
   }
   return sanitized;
 }
@@ -230,7 +242,7 @@ function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoEx
 
 function isTaskState(value: unknown): value is TaskState {
   if (!isRecord(value)
-    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "blockedReason", "updatedAt"])
+    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "inFlightMutation", "blockedReason", "updatedAt"])
     || value.version !== 1
     || typeof value.workspace !== "string"
     || !isWorkflowStage(value.stage)
@@ -240,6 +252,8 @@ function isTaskState(value: unknown): value is TaskState {
     || typeof value.updatedAt !== "string"
     || (hasOwn(value, "requirements") && !isRequirementDraft(value.requirements))
     || (hasOwn(value, "requirementsHash") && typeof value.requirementsHash !== "string")
+    || (hasOwn(value, "inFlightMutation") && !isInFlightMutation(value.inFlightMutation))
+    || (hasOwn(value, "inFlightMutation") && value.stage !== "blocked")
     || (hasOwn(value, "blockedReason") && typeof value.blockedReason !== "string")) {
     return false;
   }
@@ -309,6 +323,12 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
+function isInFlightMutation(value: unknown): value is InFlightMutation {
+  return isRecord(value)
+    && ((hasOnlyKeys(value, ["kind"]) && value.kind === "bash")
+      || (hasOnlyKeys(value, ["kind", "path"]) && value.kind === "file" && typeof value.path === "string"));
+}
+
 function hasExactRequirementIds(items: RequirementItem[], confirmedIds: string[]): boolean {
   const itemIds = new Set(items.map((item) => item.id));
   const confirmed = new Set(confirmedIds);
@@ -371,35 +391,32 @@ export function sanitizeText(value: string): string {
     .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
     .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "[REDACTED PRIVATE KEY]")
     .replace(
-      /(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\1(\s*[:=]\s*)(["']?)([^\s,;'"{}]+)\4/gi,
-      (match, nameQuote: string, name: string, separator: string, valueQuote: string, candidate: string) =>
-        isCredentialValue(candidate)
-          ? `${nameQuote}${name}${nameQuote}${separator}${valueQuote}[REDACTED]${valueQuote}`
-          : match,
+      /(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\1(\s*[:=]\s*)(?:(["'])([^\r\n]*?)\4|(\$\{[^}\r\n]+\}|[^\r\n,;'"{}]+))/gi,
+      (
+        match,
+        nameQuote: string,
+        name: string,
+        separator: string,
+        valueQuote: string | undefined,
+        quotedCandidate: string | undefined,
+        unquotedCandidate: string | undefined,
+      ) => {
+        const candidate = quotedCandidate ?? unquotedCandidate ?? "";
+        return isCredentialPlaceholder(candidate)
+          ? match
+          : `${nameQuote}${name}${nameQuote}${separator}${valueQuote ?? ""}[REDACTED]${valueQuote ?? ""}`;
+      },
     )
     .replace(/\bbearer\s+([^\s,;'"{}]+)/gi,
-      (match, candidate: string) => isCredentialValue(candidate) ? "Bearer [REDACTED]" : match)
+      (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]")
     .replace(
-      /\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
+      /\b([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
       (match, prefix: string, candidate: string, suffix: string) =>
-        isDatabasePasswordPlaceholder(candidate) ? match : `${prefix}[REDACTED]${suffix}`,
+        isCredentialPlaceholder(candidate) ? match : `${prefix}[REDACTED]${suffix}`,
     );
 }
 
-function isDatabasePasswordPlaceholder(value: string): boolean {
-  return value.toLowerCase() === "demo"
-    || /^(?:<[^>]+>|\$\{[^}]+\})$/u.test(value);
-}
-
-function isCredentialValue(value: string): boolean {
-  if (/^(?:<[^>]+>|\$\{[^}]+\}|your[-_a-z]*key)$/i.test(value)) {
-    return false;
-  }
-  if (/^(?:sk-|gh[pousr]_|github_pat_|glpat-)/.test(value)) {
-    return true;
-  }
-  return value.length >= 12 && (
-    (/[0-9]/.test(value) && /[-._~+/=]/.test(value))
-    || (value.length >= 32 && /[A-Za-z]/.test(value) && /[0-9]/.test(value))
-  );
+function isCredentialPlaceholder(value: string): boolean {
+  return /^(?:<[^>]+>|\$\{[^}]+\}|your[-_](?:[a-z0-9]+[-_])*(?:key|password|secret|token)|demo|example|sample|changeme|string|number|boolean|integer|object|array|null|undefined|true|false|optional|required|token|authentication|credential|authenticationtoken|environmentvariable|optionalcredential)$/iu
+    .test(value.trim());
 }

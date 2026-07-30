@@ -86,6 +86,11 @@ test("dangerous shell commands and every Git write are blocked through chains an
     "GIT_EDITOR=true git commit -am bypass",
     "command git push origin main",
     "env FOO=1 git add src/a.ts",
+    "env -S git status",
+    "env --split-string git status",
+    "env --split-string=git status",
+    "env -S -- /usr/bin/git status",
+    "/usr/bin/env -S /usr/bin/git status",
     "pnpm test && git switch main",
     "pnpm test\ngit restore src/a.ts",
     "git push --force origin main",
@@ -159,6 +164,53 @@ test("secret redaction preserves JSON and leaves demo database credentials uncha
     "DATABASE_URL=postgresql://app:<placeholder>@localhost:5432/app",
   ]) {
     assert.equal(sanitizeText(value), value);
+  }
+});
+
+test("explicit credential fields redact low-entropy secrets but preserve explicit placeholders", () => {
+  const sanitized = sanitizeText([
+    "OPENAI_API_KEY=alphabeticsecret",
+    "PASSWORD='correct horse battery staple'",
+    "Authorization: Bearer alphabetictoken",
+    "OPENAI_API_KEY=<placeholder>",
+    "PASSWORD=YOUR_PASSWORD",
+    "ACCESS_TOKEN=${ACCESS_TOKEN}",
+    "token: string",
+    "Authorization: Bearer demo",
+  ].join("\n"));
+
+  for (const secret of ["alphabeticsecret", "correct horse battery staple", "alphabetictoken"]) {
+    assert.doesNotMatch(sanitized, new RegExp(secret));
+  }
+  for (const placeholder of [
+    "OPENAI_API_KEY=<placeholder>",
+    "PASSWORD=YOUR_PASSWORD",
+    "ACCESS_TOKEN=${ACCESS_TOKEN}",
+    "token: string",
+    "Authorization: Bearer demo",
+  ]) {
+    assert.match(sanitized, new RegExp(placeholder.replace(/[${}]/gu, "\\$&")));
+  }
+});
+
+test("unquoted password phrases are redacted without leaking trailing words", () => {
+  assert.equal(
+    sanitizeText("PASSWORD=correct horse battery staple"),
+    "PASSWORD=[REDACTED]",
+  );
+});
+
+test("URL userinfo passwords are redacted for every scheme except explicit placeholders", () => {
+  for (const [value, expected] of [
+    ["rediss://app:redispassword@cache.example/0", "rediss://app:[REDACTED]@cache.example/0"],
+    ["mssql://sa:correct-horse-battery-staple@db.example/app", "mssql://sa:[REDACTED]@db.example/app"],
+    ["amqp://worker:alphabeticpassword@mq.example/vhost", "amqp://worker:[REDACTED]@mq.example/vhost"],
+    ["custom+tls://user:secret@service.example/path", "custom+tls://user:[REDACTED]@service.example/path"],
+    ["rediss://app:changeme@cache.example/0", "rediss://app:changeme@cache.example/0"],
+    ["mssql://sa:YOUR_PASSWORD@db.example/app", "mssql://sa:YOUR_PASSWORD@db.example/app"],
+    ["amqp://worker:<placeholder>@mq.example/vhost", "amqp://worker:<placeholder>@mq.example/vhost"],
+  ] as const) {
+    assert.equal(sanitizeText(value), expected, value);
   }
 });
 
@@ -398,6 +450,204 @@ test("extension cannot complete an old mutation over a newer requirements revisi
     assert.equal(latest.snapshot.requirementRevision, 2);
     assert.equal(latest.snapshot.stage, "awaiting_requirements_confirmation");
     assert.deepEqual(latest.snapshot.changedFiles, ["src/a.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("extension persists a bash barrier across restart and clears it only after success", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-bash-success-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinator = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinator.submitRequirements(completeDraft);
+  await coordinator.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+      isError: boolean;
+    }) => Promise<{ isError?: boolean } | undefined>);
+    const call = {
+      toolCallId: "bash-success",
+      toolName: "bash",
+      input: { command: "pnpm test" },
+    };
+
+    assert.equal(await toolCall(call), undefined);
+    const interrupted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(interrupted.snapshot.stage, "blocked");
+    assert.deepEqual(interrupted.snapshot.changedFiles, []);
+    assert.deepEqual(
+      (interrupted.snapshot as TaskState & { inFlightMutation?: unknown }).inFlightMutation,
+      { kind: "bash" },
+    );
+
+    assert.notEqual((await toolResult({
+      ...call,
+      content: [{ type: "text", text: "tests passed" }],
+      isError: false,
+    }))?.isError, true);
+    const completed = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(completed.snapshot.stage, "implementing");
+    assert.deepEqual(completed.snapshot.changedFiles, []);
+    assert.equal(
+      (completed.snapshot as TaskState & { inFlightMutation?: unknown }).inFlightMutation,
+      undefined,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("extension leaves a failed bash mutation durably blocked without changing changedFiles", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-bash-failure-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinator = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinator.submitRequirements(completeDraft);
+  await coordinator.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+      isError: boolean;
+    }) => Promise<void>);
+    const call = {
+      toolCallId: "bash-failure",
+      toolName: "bash",
+      input: { command: "pnpm check" },
+    };
+
+    assert.equal(await toolCall(call), undefined);
+    await toolResult({
+      ...call,
+      content: [{ type: "text", text: "command failed" }],
+      isError: true,
+    });
+
+    const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(restarted.snapshot.stage, "blocked");
+    assert.deepEqual(restarted.snapshot.changedFiles, []);
+    assert.deepEqual(
+      (restarted.snapshot as TaskState & { inFlightMutation?: unknown }).inFlightMutation,
+      { kind: "bash" },
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("extension rejects stale bash completion after a newer requirements revision", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-bash-stale-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinatorA = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinatorA.submitRequirements(completeDraft);
+  await coordinatorA.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinatorA);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+      isError: boolean;
+    }) => Promise<{ isError?: boolean } | undefined>);
+    const call = {
+      toolCallId: "bash-stale",
+      toolName: "bash",
+      input: { command: "pnpm build" },
+    };
+
+    assert.equal(await toolCall(call), undefined);
+    const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    await coordinatorB.submitRequirements({ ...completeDraft, summary: "Revision two." });
+
+    const completion = await toolResult({
+      ...call,
+      content: [{ type: "text", text: "build passed" }],
+      isError: false,
+    });
+    assert.equal(completion?.isError, true);
+
+    const latest = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(latest.snapshot.requirementRevision, 2);
+    assert.equal(latest.snapshot.stage, "awaiting_requirements_confirmation");
+    assert.deepEqual(latest.snapshot.changedFiles, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("co-submitted requirements block bash before creating a mutation barrier", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-bash-submit-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinator = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinator.submitRequirements(completeDraft);
+  await coordinator.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
+
+  try {
+    const messageEnd = harness.handlers.get("message_end") as ((event: {
+      message: { role: string; content: Array<{ type: string; id: string; name: string; arguments: Record<string, unknown> }> };
+    }) => Promise<void>);
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    await messageEnd({
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "submit-with-bash", name: "submit_requirements", arguments: {} },
+          { type: "toolCall", id: "blocked-bash", name: "bash", arguments: { command: "pnpm test" } },
+        ],
+      },
+    });
+
+    assert.equal((await toolCall({
+      toolCallId: "blocked-bash",
+      toolName: "bash",
+      input: { command: "pnpm test" },
+    }))?.block, true);
+    const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(restarted.snapshot.stage, "implementing");
+    assert.deepEqual(restarted.snapshot.changedFiles, []);
+    assert.equal(
+      (restarted.snapshot as TaskState & { inFlightMutation?: unknown }).inFlightMutation,
+      undefined,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -773,6 +1023,8 @@ function createExtensionHarnessWithCoordinator(
     confirm?: () => Promise<{ confirmedIds: string[]; completed: boolean }>;
     beginFileMutation?: (path: string) => Promise<void>;
     completeFileMutation?: (path: string) => Promise<void>;
+    beginBashMutation?: () => Promise<void>;
+    completeBashMutation?: () => Promise<void>;
     refresh?: () => Promise<void>;
     snapshot?: { stage: string };
   },
@@ -792,6 +1044,8 @@ function createExtensionHarnessWithCoordinator(
     refresh: async () => undefined,
     beginFileMutation: async () => undefined,
     completeFileMutation: async () => undefined,
+    beginBashMutation: async () => undefined,
+    completeBashMutation: async () => undefined,
     ...coordinatorOverrides,
   } as never)(pi);
   return { handlers, tools, commands };

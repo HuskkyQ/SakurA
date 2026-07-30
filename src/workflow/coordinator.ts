@@ -7,9 +7,9 @@ import {
   TaskStateConflictError,
   TaskStore,
 } from "./task-store.js";
-import type { RequirementDraft, TaskState } from "./types.js";
+import type { InFlightMutation, RequirementDraft, TaskState } from "./types.js";
 
-const MUTATION_IN_FLIGHT_REASON = "File mutation is in progress; durable completion is pending";
+const MUTATION_IN_FLIGHT_REASON = "Mutation is in progress; durable completion is pending";
 
 export class TaskCoordinator {
   private constructor(
@@ -56,6 +56,7 @@ export class TaskCoordinator {
         updatedAt: new Date().toISOString(),
       };
       delete nextState.blockedReason;
+      delete nextState.inFlightMutation;
       await this.persist(nextState);
     });
   }
@@ -96,14 +97,33 @@ export class TaskCoordinator {
   }
 
   async beginFileMutation(path: string): Promise<void> {
+    await this.beginMutation({ kind: "file", path });
+  }
+
+  async completeFileMutation(path: string): Promise<void> {
+    await this.completeMutation({ kind: "file", path });
+  }
+
+  async beginBashMutation(): Promise<void> {
+    await this.beginMutation({ kind: "bash" });
+  }
+
+  async completeBashMutation(): Promise<void> {
+    await this.completeMutation({ kind: "bash" });
+  }
+
+  private async beginMutation(mutation: InFlightMutation): Promise<void> {
     await this.enqueue(async () => {
       if (this.state.stage !== "implementing") {
-        throw new Error("File mutation requires confirmed requirements");
+        throw new Error("Mutation requires confirmed requirements");
       }
       const nextState: TaskState = {
         ...this.state,
         stage: "blocked",
-        changedFiles: [...new Set([...this.state.changedFiles, path])].sort(),
+        changedFiles: mutation.kind === "file"
+          ? [...new Set([...this.state.changedFiles, mutation.path])].sort()
+          : [...this.state.changedFiles],
+        inFlightMutation: structuredClone(mutation),
         blockedReason: MUTATION_IN_FLIGHT_REASON,
         updatedAt: new Date().toISOString(),
       };
@@ -111,12 +131,12 @@ export class TaskCoordinator {
     });
   }
 
-  async completeFileMutation(path: string): Promise<void> {
+  private async completeMutation(mutation: InFlightMutation): Promise<void> {
     await this.enqueue(async () => {
       if (this.state.stage !== "blocked"
         || this.state.blockedReason !== MUTATION_IN_FLIGHT_REASON
-        || !this.state.changedFiles.includes(path)) {
-        throw new Error("No matching file mutation awaits completion");
+        || !sameMutation(this.state.inFlightMutation, mutation)) {
+        throw new Error("No matching mutation awaits completion");
       }
       const nextState: TaskState = {
         ...this.state,
@@ -124,6 +144,7 @@ export class TaskCoordinator {
         updatedAt: new Date().toISOString(),
       };
       delete nextState.blockedReason;
+      delete nextState.inFlightMutation;
       await this.persist(nextState);
     });
   }
@@ -152,6 +173,11 @@ export class TaskCoordinator {
     this.mutationQueue = result.then(() => undefined, () => undefined);
     return result;
   }
+}
+
+function sameMutation(left: InFlightMutation | undefined, right: InFlightMutation): boolean {
+  return left?.kind === right.kind
+    && (left.kind === "bash" || (right.kind === "file" && left.path === right.path));
 }
 
 function createInitialState(workspace: string): TaskState {

@@ -32,6 +32,10 @@ export interface RequirementDraft {
   questions: RequirementQuestion[];
 }
 
+export type InFlightMutation =
+  | { kind: "file"; path: string }
+  | { kind: "bash" };
+
 export interface TaskState {
   version: 1;
   workspace: string;
@@ -41,6 +45,7 @@ export interface TaskState {
   requirementsHash?: string;
   confirmedRequirementIds: string[];
   changedFiles: string[];
+  inFlightMutation?: InFlightMutation;
   blockedReason?: string;
   updatedAt: string;
 }

@@ -61,6 +61,7 @@ function executesGit(tokens: string[], index: number): boolean {
   if (isGitExecutable(command)) return true;
 
   if (command === "env") {
+    if (tokens.slice(index + 1).some(isEnvSplitStringOption)) return true;
     return executesGit(tokens, findWrappedCommand(tokens, index + 1, ENV_OPTIONS_WITH_VALUE, true));
   }
   if (command === "command") {
@@ -93,6 +94,12 @@ function executesGit(tokens: string[], index: number): boolean {
     }
   }
   return false;
+}
+
+function isEnvSplitStringOption(token: string): boolean {
+  return token.startsWith("-S")
+    || token === "--split-string"
+    || token.startsWith("--split-string=");
 }
 
 function isCommandQuery(tokens: string[], start: number): boolean {

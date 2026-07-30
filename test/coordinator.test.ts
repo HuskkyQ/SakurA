@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -282,6 +283,40 @@ test("keeps the durable marker blocked when completion persistence fails", async
     assert.equal(restarted.canMutate(), false);
     assert.deepEqual(restarted.snapshot.changedFiles, ["src/a.ts"]);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("treats a matching committed state as saved when lock release fails after rename", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-release-failure-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const store = new TaskStore(storeRoot);
+  const coordinator = await TaskCoordinator.load(workspace, store);
+  const properLockfile = createRequire(import.meta.url)("proper-lockfile") as {
+    lock(path: string, options: unknown): Promise<() => Promise<void>>;
+  };
+  const originalLock = properLockfile.lock;
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.beginFileMutation("src/a.ts");
+    properLockfile.lock = async (path, options) => {
+      const release = await originalLock(path, options);
+      return async () => {
+        await release();
+        throw new Error("lock release failed after rename");
+      };
+    };
+
+    await coordinator.completeFileMutation("src/a.ts");
+
+    const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(coordinator.snapshot.stage, "implementing");
+    assert.deepEqual(coordinator.snapshot, restarted.snapshot);
+  } finally {
+    properLockfile.lock = originalLock;
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -24,7 +24,7 @@ export function createSakuraExtension(
 
   return (pi) => {
     const coSubmittedMutationCallIds = new Set<string>();
-    const inFlightMutationPaths = new Map<string, string>();
+    const inFlightMutations = new Map<string, { kind: "file"; path: string } | { kind: "bash" }>();
 
     registerProjectTool(pi, workspacePath);
     registerRequirementsTool(pi, coordinator);
@@ -80,7 +80,7 @@ export function createSakuraExtension(
 
     pi.on("turn_end", async () => {
       coSubmittedMutationCallIds.clear();
-      inFlightMutationPaths.clear();
+      inFlightMutations.clear();
     });
 
     pi.on("tool_call", async (event) => {
@@ -127,7 +127,17 @@ export function createSakuraExtension(
             reason: "Unable to persist the Sakura mutation barrier; file mutation is blocked",
           };
         }
-        inFlightMutationPaths.set(event.toolCallId, relativePath);
+        inFlightMutations.set(event.toolCallId, { kind: "file", path: relativePath });
+      } else if (event.toolName === "bash") {
+        try {
+          await coordinator.beginBashMutation();
+        } catch {
+          return {
+            block: true,
+            reason: "Unable to persist the Sakura mutation barrier; command execution is blocked",
+          };
+        }
+        inFlightMutations.set(event.toolCallId, { kind: "bash" });
       }
       return undefined;
     });
@@ -136,19 +146,21 @@ export function createSakuraExtension(
       let content = event.content?.map((entry) =>
         entry.type === "text" ? { ...entry, text: sanitizeText(entry.text) } : entry
       );
-      if (event.toolName === "edit" || event.toolName === "write") {
-        const relativePath = inFlightMutationPaths.get(event.toolCallId);
-        inFlightMutationPaths.delete(event.toolCallId);
-        if (relativePath && !event.isError) {
-          try {
-            await coordinator.completeFileMutation(relativePath);
-          } catch {
-            content = [{
-              type: "text",
-              text: "Sakura could not persist mutation completion; further mutations remain blocked.",
-            }];
-            return { content, isError: true };
+      const mutation = inFlightMutations.get(event.toolCallId);
+      inFlightMutations.delete(event.toolCallId);
+      if (mutation && !event.isError) {
+        try {
+          if (mutation.kind === "file") {
+            await coordinator.completeFileMutation(mutation.path);
+          } else {
+            await coordinator.completeBashMutation();
           }
+        } catch {
+          content = [{
+            type: "text",
+            text: "Sakura could not persist mutation completion; further mutations remain blocked.",
+          }];
+          return { content, isError: true };
         }
       }
       return content ? { content } : undefined;
