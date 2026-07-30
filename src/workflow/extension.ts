@@ -1,0 +1,125 @@
+import { lstat, realpath } from "node:fs/promises";
+import { dirname, relative, resolve } from "node:path";
+
+import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+
+import { registerProjectTool } from "../project-analysis/tool.js";
+import { renderRequirements } from "../requirements/render.js";
+import { registerRequirementsTool } from "../requirements/tool.js";
+import { TaskCoordinator } from "./coordinator.js";
+import { decideToolCall } from "./policy.js";
+
+const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|FEATURE|NFR)-\d+))+)/u;
+const PATH_TOOLS = new Set(["read", "edit", "write", "grep", "find", "ls"]);
+
+export function createSakuraExtension(
+  workspace: string,
+  coordinator: TaskCoordinator,
+): ExtensionFactory {
+  const workspacePath = resolve(workspace);
+  const workspaceRealPath = realpath(workspacePath);
+
+  return (pi) => {
+    registerProjectTool(pi, workspacePath);
+    registerRequirementsTool(pi, coordinator);
+
+    pi.registerCommand("sakura-status", {
+      description: "Show the current Sakura workflow status",
+      handler: async (_args, ctx) => {
+        const state = coordinator.snapshot;
+        const lines = [
+          `阶段：${state.stage}`,
+          `需求版本：${state.requirementRevision}`,
+          `确认 ID：${state.confirmedRequirementIds.join(", ") || "无"}`,
+          `已修改：${state.changedFiles.join(", ") || "无"}`,
+        ];
+        if (state.requirements) lines.push("", renderRequirements(state.requirements));
+        ctx.ui.notify(lines.join("\n"), "info");
+      },
+    });
+
+    pi.on("input", async (event) => {
+      const text = typeof event?.text === "string" ? event.text.trim() : "";
+      if (!isConfirmationInput(text)) return { action: "continue" };
+
+      const images = Array.isArray(event.images) ? event.images : undefined;
+      try {
+        const result = await coordinator.confirm(text);
+        const status = result.completed
+          ? "Sakura 已确认全部需求，可以开始修改代码。"
+          : `Sakura 已确认：${result.confirmedIds.join(", ")}；仍有需求待确认。`;
+        return { action: "transform", text: `${text}\n\n[${status}]`, ...(images ? { images } : {}) };
+      } catch {
+        return {
+          action: "transform",
+          text: "[Sakura 未接受确认：请使用当前需求中的确认 ID 或“全部确认”。]",
+          ...(images ? { images } : {}),
+        };
+      }
+    });
+
+    pi.on("tool_call", async (event) => {
+      const input = isRecord(event?.input) ? event.input : {};
+      if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspaceRealPath, input)) {
+        return { block: true, reason: "File paths must remain within the Sakura workspace" };
+      }
+
+      const decision = decideToolCall(coordinator.snapshot.stage, event.toolName, input);
+      return decision.allowed ? undefined : { block: true, reason: decision.reason ?? "Blocked by Sakura policy" };
+    });
+
+    pi.on("tool_result", async (event) => {
+      if ((event.toolName === "edit" || event.toolName === "write") && !event.isError && isRecord(event.input)) {
+        const path = event.input.path;
+        if (typeof path === "string") await coordinator.recordChangedFile(path);
+      }
+    });
+  };
+}
+
+function isConfirmationInput(value: string): boolean {
+  return value.match(CONFIRMATION_INPUT)?.[0] === value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+async function hasWorkspacePaths(
+  workspaceRealPath: Promise<string>,
+  input: Record<string, unknown>,
+): Promise<boolean> {
+  const paths = [input.path, input.cwd].filter((value): value is string => typeof value === "string");
+  return Promise.all(paths.map((path) => isWorkspacePath(workspaceRealPath, path)))
+    .then((checks) => checks.every(Boolean));
+}
+
+async function isWorkspacePath(workspaceRealPath: Promise<string>, path: string): Promise<boolean> {
+  const root = await workspaceRealPath;
+  const candidate = resolve(root, path);
+  if (!isWithin(root, candidate)) return false;
+
+  const existingAncestor = await nearestExistingAncestor(candidate);
+  if (!existingAncestor) return false;
+  return isWithin(root, await realpath(existingAncestor));
+}
+
+async function nearestExistingAncestor(path: string): Promise<string | undefined> {
+  let current = path;
+  while (true) {
+    try {
+      await lstat(current);
+      return current;
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") return undefined;
+      const parent = dirname(current);
+      if (parent === current) return undefined;
+      current = parent;
+    }
+  }
+}
+
+function isWithin(root: string, path: string): boolean {
+  const pathRelative = relative(root, path);
+  return pathRelative === "" || (!pathRelative.startsWith("..") && !pathRelative.includes(`..${process.platform === "win32" ? "\\" : "/"}`));
+}
