@@ -41,6 +41,7 @@ export function decideToolCall(
 
 function isSafeShellCommand(command: string): boolean {
   if (AMBIGUOUS_SHELL.test(command)) return false;
+  if (command.replaceAll("&&", "").includes("&")) return false;
   return command.split(/(?:&&|\|\||;|\n|\|)/u).every((segment) => {
     const tokens = segment.trim().split(/\s+/u).filter(Boolean);
     return tokens.every((token) => {
