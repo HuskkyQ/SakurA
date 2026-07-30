@@ -200,12 +200,18 @@ test("unquoted password phrases are redacted without leaking trailing words", ()
   );
 });
 
-test("URL userinfo passwords are redacted for every scheme except explicit placeholders", () => {
+test("URL userinfo credentials are redacted while preserving parseable URL structure", () => {
   for (const [value, expected] of [
+    ["https://alphabeticsecret@example.com/path", "https://[REDACTED]@example.com/path"],
+    ["https://:alphabeticsecret@example.com/path", "https://:[REDACTED]@example.com/path"],
     ["rediss://app:redispassword@cache.example/0", "rediss://app:[REDACTED]@cache.example/0"],
     ["mssql://sa:correct-horse-battery-staple@db.example/app", "mssql://sa:[REDACTED]@db.example/app"],
     ["amqp://worker:alphabeticpassword@mq.example/vhost", "amqp://worker:[REDACTED]@mq.example/vhost"],
     ["custom+tls://user:secret@service.example/path", "custom+tls://user:[REDACTED]@service.example/path"],
+    ["https://demo@example.com/path", "https://demo@example.com/path"],
+    ["https://${ENV_VAR}@example.com/path", "https://${ENV_VAR}@example.com/path"],
+    ["https://:${ENV_VAR}@example.com/path", "https://:${ENV_VAR}@example.com/path"],
+    ["https://user:${PASSWORD}@example.com/path", "https://user:${PASSWORD}@example.com/path"],
     ["rediss://app:changeme@cache.example/0", "rediss://app:changeme@cache.example/0"],
     ["mssql://sa:YOUR_PASSWORD@db.example/app", "mssql://sa:YOUR_PASSWORD@db.example/app"],
     ["amqp://worker:<placeholder>@mq.example/vhost", "amqp://worker:<placeholder>@mq.example/vhost"],

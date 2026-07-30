@@ -410,9 +410,14 @@ export function sanitizeText(value: string): string {
     .replace(/\bbearer\s+([^\s,;'"{}]+)/gi,
       (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]")
     .replace(
-      /\b([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
-      (match, prefix: string, candidate: string, suffix: string) =>
-        isCredentialPlaceholder(candidate) ? match : `${prefix}[REDACTED]${suffix}`,
+      /\b([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)(@)/gi,
+      (match, prefix: string, userinfo: string, suffix: string) => {
+        const separator = userinfo.indexOf(":");
+        const candidate = separator >= 0 ? userinfo.slice(separator + 1) : userinfo;
+        if (isCredentialPlaceholder(candidate)) return match;
+        const username = separator >= 0 ? userinfo.slice(0, separator) : undefined;
+        return `${prefix}${username === undefined ? "" : `${username}:`}[REDACTED]${suffix}`;
+      },
     );
 }
 
