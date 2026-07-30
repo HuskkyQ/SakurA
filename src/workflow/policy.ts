@@ -32,7 +32,7 @@ export function decideToolCall(
     return { allowed: false, reason: "Dangerous command is blocked by Sakura policy" };
   }
   if (!isSafeShellCommand(command)) {
-    return { allowed: false, reason: "Git writes must use Sakura's managed Git workflow" };
+    return { allowed: false, reason: "Git calls or ambiguous shell syntax are blocked by Sakura policy" };
   }
   return stage === "implementing"
     ? { allowed: true }
@@ -43,7 +43,10 @@ function isSafeShellCommand(command: string): boolean {
   if (AMBIGUOUS_SHELL.test(command)) return false;
   return command.split(/(?:&&|\|\||;|\n|\|)/u).every((segment) => {
     const tokens = segment.trim().split(/\s+/u).filter(Boolean);
-    return tokens.every((token) => token.split("/").at(-1)?.toLowerCase() !== "git");
+    return tokens.every((token) => {
+      const basename = token.replace(/\\/gu, "/").split("/").at(-1)?.toLowerCase();
+      return basename !== "git" && basename !== "git.exe";
+    });
   });
 }
 

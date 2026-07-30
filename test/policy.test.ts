@@ -32,7 +32,7 @@ test("confirmed requirements permit normal mutation tools", () => {
 });
 
 test("all Git and ambiguous shell syntax are blocked after confirmation", () => {
-  for (const command of ["git status --short", "g''it commit", "git fsck --lost-found", "git -c core.fsmonitor=x status", "echo $HOME", "pnpm test > output", "pnpm *"]) {
+  for (const command of ["git status --short", "git.exe commit", "C:/Git/bin/git.exe push", "g''it commit", "git fsck --lost-found", "git -c core.fsmonitor=x status", "echo $HOME", "pnpm test > output", "pnpm *"]) {
     assert.equal(decideToolCall("implementing", "bash", { command }).allowed, false, command);
   }
   assert.equal(decideToolCall("implementing", "bash", { command: "pnpm check && pnpm build" }).allowed, true);
@@ -63,7 +63,7 @@ test("dangerous shell commands and every Git write are blocked through chains an
   }
   assert.match(
     decideToolCall("implementing", "bash", { command: "git commit -am bypass" }).reason ?? "",
-    /managed Git workflow/,
+    /Git calls or ambiguous shell syntax/,
   );
 });
 
