@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { realpath } from "node:fs/promises";
 
 import { InteractiveMode } from "@earendil-works/pi-coding-agent";
 
@@ -22,15 +22,20 @@ export async function main(args: string[], io: CliIo = process): Promise<number>
     return 2;
   }
 
-  const workspace = resolve(process.cwd());
+  const workspace = await realpath(process.cwd());
   const coordinator = await TaskCoordinator.load(workspace);
   const runtime = await createSakuraRuntime(workspace, coordinator);
-  const mode = new InteractiveMode(runtime, {
-    migratedProviders: [],
-    initialImages: [],
-    initialMessages: [],
-    ...(runtime.modelFallbackMessage ? { modelFallbackMessage: runtime.modelFallbackMessage } : {}),
-  });
-  await mode.run();
-  return 0;
+  try {
+    const mode = new InteractiveMode(runtime, {
+      migratedProviders: [],
+      initialImages: [],
+      initialMessages: [],
+      ...(runtime.modelFallbackMessage ? { modelFallbackMessage: runtime.modelFallbackMessage } : {}),
+    });
+    await mode.run();
+    return 0;
+  } catch (error) {
+    await runtime.dispose();
+    throw error;
+  }
 }
