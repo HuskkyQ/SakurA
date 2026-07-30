@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,6 +7,17 @@ import test from "node:test";
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
 import { TaskStore } from "../src/workflow/task-store.js";
 import type { RequirementDraft } from "../src/workflow/types.js";
+
+class FailingTaskStore extends TaskStore {
+  failSaves = false;
+
+  override async save(state: import("../src/workflow/types.js").TaskState): Promise<void> {
+    if (this.failSaves) {
+      throw new Error("storage unavailable");
+    }
+    await super.save(state);
+  }
+}
 
 const completeDraft: RequirementDraft = {
   summary: "Implement saved requirements.",
@@ -69,7 +80,7 @@ test("does not confirm a draft while questions remain", async () => {
     await coordinator.submitRequirements(draft);
 
     await assert.rejects(coordinator.confirm("全部确认"), /unresolved questions/i);
-    assert.deepEqual(coordinator.snapshot().confirmedRequirementIds, []);
+    assert.deepEqual(coordinator.snapshot.confirmedRequirementIds, []);
     assert.equal(coordinator.canMutate(), false);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -86,9 +97,91 @@ test("resubmitting requirements clears confirmations and starts revision two", a
 
     await coordinator.submitRequirements({ ...completeDraft, summary: "Changed summary." });
 
-    assert.deepEqual(coordinator.snapshot().confirmedRequirementIds, []);
-    assert.equal(coordinator.snapshot().requirementRevision, 2);
+    assert.deepEqual(coordinator.snapshot.confirmedRequirementIds, []);
+    assert.equal(coordinator.snapshot.requirementRevision, 2);
     assert.equal(coordinator.canMutate(), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("does not publish a failed persistence update", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-"));
+  const workspace = join(root, "workspace");
+  const store = new FailingTaskStore(join(root, "tasks"));
+  const coordinator = await TaskCoordinator.load(workspace, store);
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    const beforeConfirm = coordinator.snapshot;
+    store.failSaves = true;
+
+    await assert.rejects(coordinator.confirm("确认 BUG-1"), /storage unavailable/);
+    assert.deepEqual(coordinator.snapshot, beforeConfirm);
+    assert.equal(coordinator.canMutate(), false);
+    assert.equal(coordinator.snapshot.stage, "awaiting_requirements_confirmation");
+
+    await assert.rejects(coordinator.submitRequirements({ ...completeDraft, summary: "Changed" }), /storage unavailable/);
+    await assert.rejects(coordinator.recordChangedFile("src/a.ts"), /storage unavailable/);
+    assert.deepEqual(coordinator.snapshot, beforeConfirm);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("serializes concurrent changed-file updates and persists both paths", async () => {
+  const { root, coordinator } = await createCoordinator();
+
+  try {
+    await Promise.all([
+      coordinator.recordChangedFile("src/z.ts"),
+      coordinator.recordChangedFile("src/a.ts"),
+      coordinator.recordChangedFile("src/z.ts"),
+    ]);
+
+    assert.deepEqual(coordinator.snapshot.changedFiles, ["src/a.ts", "src/z.ts"]);
+    const restored = await TaskCoordinator.load(coordinator.snapshot.workspace, new TaskStore(join(root, "tasks")));
+    assert.deepEqual(restored.snapshot.changedFiles, ["src/a.ts", "src/z.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("sanitizes requirement secrets before retaining or persisting them", async () => {
+  const { root, coordinator } = await createCoordinator();
+  const draft: RequirementDraft = {
+    ...completeDraft,
+    summary: "sk-test-secret-1234567890 API_KEY=secret-value-123 Bearer bearer-secret token: token-secret",
+  };
+
+  try {
+    await coordinator.submitRequirements(draft);
+    const snapshot = coordinator.snapshot;
+    const serialized = JSON.stringify(snapshot);
+    const persisted = await readFile(new TaskStore(join(root, "tasks")).pathFor(snapshot.workspace), "utf8");
+    for (const secret of ["sk-test-secret-1234567890", "secret-value-123", "bearer-secret", "token-secret"]) {
+      assert.doesNotMatch(serialized, new RegExp(secret));
+      assert.doesNotMatch(persisted, new RegExp(secret));
+    }
+    assert.match(snapshot.requirements?.summary ?? "", /\[REDACTED\]/);
+    assert.equal(snapshot.requirements?.items[0]?.title, "Fix the broken command.");
+
+    const restored = await TaskCoordinator.load(snapshot.workspace, new TaskStore(join(root, "tasks")));
+    assert.deepEqual(restored.snapshot.requirements, snapshot.requirements);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("normalizes all-confirmation input and rejects embedded requirement IDs", async () => {
+  const { root, coordinator } = await createCoordinator();
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await assert.rejects(coordinator.confirm("XBUG-1"), /no valid requirement IDs/i);
+    const result = await coordinator.confirm("  确认全部  ");
+    assert.equal(result.completed, true);
+    assert.equal(coordinator.canMutate(), true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
