@@ -6,7 +6,7 @@ import test from "node:test";
 
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 
-import { createSakuraExtension } from "../src/workflow/extension.js";
+import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
 import { decideToolCall } from "../src/workflow/policy.js";
 
 test("edit, write, bash, and unknown tools are blocked before requirement confirmation", () => {
@@ -31,6 +31,12 @@ test("confirmed requirements permit normal mutation tools", () => {
   assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }).allowed, true);
 });
 
+test("explicitly read-only Git commands remain available after confirmation", () => {
+  for (const command of ["git status --short", "git diff --cached", "git log -1", "git show HEAD", "git rev-parse --show-toplevel"]) {
+    assert.equal(decideToolCall("implementing", "bash", { command }).allowed, true, command);
+  }
+});
+
 test("dangerous shell commands and every Git write are blocked through chains and prefixes", () => {
   for (const command of [
     "sudo pnpm test",
@@ -44,6 +50,12 @@ test("dangerous shell commands and every Git write are blocked through chains an
     "pnpm test\ngit restore src/a.ts",
     "git push --force origin main",
     "git branch -D old",
+    "git -C . commit -am bypass",
+    "git -c core.hooksPath=/dev/null commit -am bypass",
+    "git mv old.ts new.ts",
+    "git notes add -m note",
+    "git replace abc def",
+    "git config user.name bypass",
   ]) {
     const decision = decideToolCall("implementing", "bash", { command });
     assert.equal(decision.allowed, false, command);
@@ -58,6 +70,7 @@ test("extension rejects external and symlink-escaping paths but permits new inte
   const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-workspace-"));
   const outside = await mkdtemp(join(tmpdir(), "sakura-policy-outside-"));
   await mkdir(join(workspace, "src"));
+  await mkdir(join(workspace, "..safe"));
   await writeFile(join(workspace, "src", "safe.ts"), "export {};\n");
   await symlink(outside, join(workspace, "escape"));
 
@@ -78,6 +91,7 @@ test("extension rejects external and symlink-escaping paths but permits new inte
 
     const allowed = await toolCall!({ toolName: "write", input: { path: "src/new-file.ts", content: "" } });
     assert.equal(allowed, undefined);
+    assert.equal(await toolCall!({ toolName: "write", input: { path: "..safe/new-file.ts", content: "" } }), undefined);
   } finally {
     await rm(workspace, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
@@ -97,8 +111,8 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
     assert.deepEqual(harness.tools.sort(), ["inspect_project", "submit_requirements"]);
     assert.deepEqual(harness.commands, ["sakura-status"]);
 
-    const input = harness.handlers.get("input") as ((event: { text: string; images: typeof images }) => Promise<{ action: string; images?: typeof images }>);
-    assert.deepEqual(await input({ text: "确认 FEATURE-1", images }), {
+    const input = harness.handlers.get("input") as ((event: { text: string; images?: typeof images; source: "interactive" | "rpc" | "extension" }) => Promise<{ action: string; images?: typeof images }>);
+    assert.deepEqual(await input({ text: "确认 FEATURE-1", images, source: "interactive" }), {
       action: "transform",
       text: "确认 FEATURE-1\n\n[Sakura 已确认全部需求，可以开始修改代码。]",
       images,
@@ -111,6 +125,33 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+test("extension-originated confirmation is handled without changing workflow state", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-origin-"));
+  let confirmations = 0;
+  const harness = createExtensionHarnessWithCoordinator(workspace, {
+    confirm: async () => {
+      confirmations += 1;
+      return { confirmedIds: ["FEATURE-1"], completed: true };
+    },
+  });
+
+  try {
+    const input = harness.handlers.get("input") as ((event: { text: string; source: "interactive" | "rpc" | "extension" }) => Promise<{ action: string }>);
+    assert.deepEqual(await input({ text: "全部确认", source: "extension" }), { action: "handled" });
+    assert.equal(confirmations, 0);
+    assert.equal((await input({ text: "全部确认", source: "rpc" })).action, "transform");
+    assert.equal(confirmations, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("workspace containment accepts dot-prefixed descendants without accepting siblings", () => {
+  assert.equal(isWithinWorkspace("/workspace", "/workspace/..safe/file.ts"), true);
+  assert.equal(isWithinWorkspace("/workspace", "/workspace-copy/file.ts"), false);
+  assert.equal(isWithinWorkspace("/workspace", "/elsewhere/file.ts"), false);
 });
 
 function createExtensionHarness(workspace: string): {

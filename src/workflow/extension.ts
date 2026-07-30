@@ -1,5 +1,5 @@
 import { lstat, realpath } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
@@ -41,6 +41,7 @@ export function createSakuraExtension(
     pi.on("input", async (event) => {
       const text = typeof event?.text === "string" ? event.text.trim() : "";
       if (!isConfirmationInput(text)) return { action: "continue" };
+      if (event.source !== "interactive" && event.source !== "rpc") return { action: "handled" };
 
       const images = Array.isArray(event.images) ? event.images : undefined;
       try {
@@ -71,7 +72,10 @@ export function createSakuraExtension(
     pi.on("tool_result", async (event) => {
       if ((event.toolName === "edit" || event.toolName === "write") && !event.isError && isRecord(event.input)) {
         const path = event.input.path;
-        if (typeof path === "string") await coordinator.recordChangedFile(path);
+        if (typeof path === "string") {
+          const relativePath = await workspaceRelativePath(workspaceRealPath, path);
+          if (relativePath) await coordinator.recordChangedFile(relativePath);
+        }
       }
     });
   };
@@ -97,11 +101,11 @@ async function hasWorkspacePaths(
 async function isWorkspacePath(workspaceRealPath: Promise<string>, path: string): Promise<boolean> {
   const root = await workspaceRealPath;
   const candidate = resolve(root, path);
-  if (!isWithin(root, candidate)) return false;
+  if (!isWithinWorkspace(root, candidate)) return false;
 
   const existingAncestor = await nearestExistingAncestor(candidate);
   if (!existingAncestor) return false;
-  return isWithin(root, await realpath(existingAncestor));
+  return isWithinWorkspace(root, await realpath(existingAncestor));
 }
 
 async function nearestExistingAncestor(path: string): Promise<string | undefined> {
@@ -119,7 +123,14 @@ async function nearestExistingAncestor(path: string): Promise<string | undefined
   }
 }
 
-function isWithin(root: string, path: string): boolean {
+export function isWithinWorkspace(root: string, path: string): boolean {
   const pathRelative = relative(root, path);
-  return pathRelative === "" || (!pathRelative.startsWith("..") && !pathRelative.includes(`..${process.platform === "win32" ? "\\" : "/"}`));
+  return pathRelative === "" || (!isAbsolute(pathRelative) && pathRelative !== ".." && !pathRelative.startsWith(`..${sep}`));
+}
+
+async function workspaceRelativePath(workspaceRealPath: Promise<string>, path: string): Promise<string | undefined> {
+  const root = await workspaceRealPath;
+  const candidate = resolve(root, path);
+  if (!await isWorkspacePath(workspaceRealPath, path)) return undefined;
+  return relative(root, candidate) || ".";
 }
