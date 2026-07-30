@@ -3,13 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.8.0",
   "bin": {
     "sakura": "./bin/sakura.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "start": "npm run build && node bin/sakura.js",
+    "start": "pnpm build && node bin/sakura.js",
     "test": "node --import tsx --test test/*.test.ts"
   },
   "engines": {

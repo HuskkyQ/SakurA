@@ -15,7 +15,7 @@
 ### Project shell
 
 - `package.json`: exact dependencies, scripts, executable declaration, Node range.
-- `package-lock.json`: generated dependency lock.
+- `pnpm-lock.yaml`: generated dependency lock.
 - `tsconfig.json`: strict source and test type checking.
 - `tsconfig.build.json`: build-only configuration.
 - `bin/sakura.js`: stable executable that imports compiled output.
@@ -66,7 +66,7 @@
 - Create: `src/version.ts`
 - Create: `src/main.ts`
 - Create: `test/cli.test.ts`
-- Create: `package-lock.json` through npm
+- Create: `pnpm-lock.yaml` through pnpm
 
 - [ ] **Step 1: Create the package and TypeScript configuration**
 
@@ -78,13 +78,14 @@ Create `package.json`:
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.8.0",
   "bin": {
     "sakura": "./bin/sakura.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "start": "npm run build && node bin/sakura.js",
+    "start": "pnpm build && node bin/sakura.js",
     "test": "node --import tsx --test test/*.test.ts"
   },
   "engines": {
@@ -154,10 +155,10 @@ process.exitCode = await main(process.argv.slice(2));
 Run:
 
 ```bash
-npm install --ignore-scripts
+pnpm install --ignore-scripts
 ```
 
-Expected: exit code `0`, `package-lock.json` created, and no package lifecycle script executed.
+Expected: exit code `0`, `pnpm-lock.yaml` created, and no package lifecycle script executed.
 
 - [ ] **Step 3: Write the failing CLI test**
 
@@ -205,7 +206,7 @@ test("unknown options fail without starting the TUI", async () => {
 Run:
 
 ```bash
-npm test
+pnpm test
 ```
 
 Expected: FAIL with `Cannot find module '../src/main.js'`.
@@ -254,9 +255,9 @@ export async function main(args: string[], io: CliIo = PROCESS_IO): Promise<numb
 Run:
 
 ```bash
-npm test
-npm run check
-npm run build
+pnpm test
+pnpm check
+pnpm build
 node bin/sakura.js --version
 ```
 
@@ -265,7 +266,7 @@ Expected: tests PASS, type check and build exit `0`, executable prints `0.1.0`.
 - [ ] **Step 7: Commit the scaffold**
 
 ```bash
-git add package.json package-lock.json tsconfig.json tsconfig.build.json bin/sakura.js src/main.ts src/version.ts test/cli.test.ts
+git add package.json pnpm-lock.yaml tsconfig.json tsconfig.build.json bin/sakura.js src/main.ts src/version.ts test/cli.test.ts
 git commit -m "feat: scaffold Sakura CLI"
 ```
 
@@ -405,7 +406,7 @@ test("resubmitting requirements invalidates prior confirmations", async () => {
 Run:
 
 ```bash
-npm test
+pnpm test
 ```
 
 Expected: FAIL because `task-store.ts` and `coordinator.ts` do not exist.
@@ -617,8 +618,8 @@ export class TaskCoordinator {
 Run:
 
 ```bash
-npm test
-npm run check
+pnpm test
+pnpm check
 ```
 
 Expected: all tests PASS and TypeScript exits `0`.
@@ -691,7 +692,7 @@ test("renderRequirements separates items and gives two or three hypotheses", () 
 Run:
 
 ```bash
-npm test
+pnpm test
 ```
 
 Expected: FAIL because `render.ts` does not exist.
@@ -800,8 +801,8 @@ export function registerRequirementsTool(pi: ExtensionAPI, coordinator: TaskCoor
 Run:
 
 ```bash
-npm test
-npm run check
+pnpm test
+pnpm check
 ```
 
 Expected: all tests PASS and type check exits `0`.
@@ -868,7 +869,7 @@ test("scanProject reports truncation at the configured entry limit", async () =>
 Run:
 
 ```bash
-npm test
+pnpm test
 ```
 
 Expected: FAIL because `scan.ts` does not exist.
@@ -1003,8 +1004,8 @@ export function registerProjectTool(pi: ExtensionAPI, workspace: string): void {
 Run:
 
 ```bash
-npm test
-npm run check
+pnpm test
+pnpm check
 ```
 
 Expected: all tests PASS and type check exits `0`.
@@ -1051,7 +1052,7 @@ test("git writes cannot bypass the future Git workflow through bash", () => {
 });
 
 test("sudo and destructive reset are always blocked", () => {
-  assert.equal(decideToolCall("implementing", "bash", { command: "sudo npm test" }).allowed, false);
+  assert.equal(decideToolCall("implementing", "bash", { command: "sudo pnpm test" }).allowed, false);
   assert.equal(decideToolCall("implementing", "bash", { command: "git reset --hard" }).allowed, false);
 });
 ```
@@ -1061,7 +1062,7 @@ test("sudo and destructive reset are always blocked", () => {
 Run:
 
 ```bash
-npm test
+pnpm test
 ```
 
 Expected: FAIL because `policy.ts` does not exist.
@@ -1199,8 +1200,8 @@ export function createSakuraExtension(
 Run:
 
 ```bash
-npm test
-npm run check
+pnpm test
+pnpm check
 ```
 
 Expected: all tests PASS and type check exits `0`.
@@ -1244,7 +1245,7 @@ test("system prompt requires project inspection, structured intake, and explicit
 Run:
 
 ```bash
-npm test
+pnpm test
 ```
 
 Expected: FAIL because `system-prompt.ts` does not exist.
@@ -1390,9 +1391,9 @@ export async function main(args: string[], io: CliIo = PROCESS_IO): Promise<numb
 Run:
 
 ```bash
-npm test
-npm run check
-npm run build
+pnpm test
+pnpm check
+pnpm build
 node bin/sakura.js --version
 git diff --check
 ```
@@ -1431,9 +1432,9 @@ git commit -m "feat: launch Sakura on Pi interactive runtime"
 Run:
 
 ```bash
-npm test
-npm run check
-npm run build
+pnpm test
+pnpm check
+pnpm build
 git status --short
 ```
 
@@ -1442,7 +1443,7 @@ Expected:
 - All automated tests pass.
 - TypeScript and build checks exit `0`.
 - `git status --short` is empty.
-- `sakura --version` works after `npm link`.
+- `sakura --version` works after `pnpm link --global`.
 - Project inspection and requirements confirmation work in Pi InteractiveMode.
 - `edit`, `write`, project commands, and Git writes cannot bypass the current requirement gate.
 
