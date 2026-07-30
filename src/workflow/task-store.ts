@@ -382,8 +382,13 @@ export function sanitizeText(value: string): string {
     .replace(
       /\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
       (match, prefix: string, candidate: string, suffix: string) =>
-        isCredentialValue(candidate) ? `${prefix}[REDACTED]${suffix}` : match,
+        isDatabasePasswordPlaceholder(candidate) ? match : `${prefix}[REDACTED]${suffix}`,
     );
+}
+
+function isDatabasePasswordPlaceholder(value: string): boolean {
+  return value.toLowerCase() === "demo"
+    || /^(?:<[^>]+>|\$\{[^}]+\})$/u.test(value);
 }
 
 function isCredentialValue(value: string): boolean {

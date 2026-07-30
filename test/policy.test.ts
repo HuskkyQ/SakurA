@@ -146,6 +146,15 @@ test("secret redaction preserves JSON and leaves demo database credentials uncha
     "DATABASE_URL=postgresql://app:[REDACTED]@localhost:5432/app",
   );
   for (const value of [
+    "DATABASE_URL=postgresql://app:supersafepassword@localhost:5432/app",
+    "DATABASE_URL=postgresql://app:correct-horse-battery-staple@localhost:5432/app",
+  ]) {
+    assert.equal(
+      sanitizeText(value),
+      "DATABASE_URL=postgresql://app:[REDACTED]@localhost:5432/app",
+    );
+  }
+  for (const value of [
     "DATABASE_URL=postgresql://app:demo@localhost:5432/app",
     "DATABASE_URL=postgresql://app:<placeholder>@localhost:5432/app",
   ]) {
