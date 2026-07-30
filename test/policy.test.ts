@@ -213,6 +213,10 @@ test("ordinary sensitive fields remain strictly redacted outside URLs", () => {
 test("URL userinfo credentials are redacted while preserving parseable URL structure", () => {
   for (const [value, expected] of [
     ["https://example.com/token=secret", "https://example.com/token=[REDACTED]"],
+    ["https://user:secret;part@example.com/path", "https://user:[REDACTED]@example.com/path"],
+    ["https://user:secret,part@example.com/path", "https://user:[REDACTED]@example.com/path"],
+    ["https://user:secret'part@example.com/path", "https://user:[REDACTED]@example.com/path"],
+    ["https://user:!$&()*+,-.;=_~'secret@example.com/path", "https://user:[REDACTED]@example.com/path"],
     ["https://token:alphabeticsecret@example.com/path", "https://token:[REDACTED]@example.com/path"],
     ["https://token:demo@example.com/path", "https://token:demo@example.com/path"],
     ["https://my_token:demo@example.com/path", "https://my_token:demo@example.com/path"],
@@ -233,6 +237,13 @@ test("URL userinfo credentials are redacted while preserving parseable URL struc
   ] as const) {
     assert.equal(sanitizeText(value), expected, value);
   }
+});
+
+test("URL scanning preserves trailing punctuation and sanitizes following prose", () => {
+  assert.equal(
+    sanitizeText("See https://user:secret@example.com/path, then TOKEN=secret"),
+    "See https://user:[REDACTED]@example.com/path, then TOKEN=[REDACTED]",
+  );
 });
 
 test("extension rejects external and symlink-escaping paths but permits new internal write targets", async () => {

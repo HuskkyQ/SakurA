@@ -397,7 +397,7 @@ export function sanitizeText(value: string): string {
 }
 
 function sanitizeUrlsAndExplicitFields(value: string): string {
-  const urlPattern = /\b[a-z][a-z0-9+.-]*:\/\/[^\s,;'"`]+/gi;
+  const urlPattern = /\b[a-z][a-z0-9+.-]*:\/\/(?:<[^>\s]+>|[^\s"<>`])+/gi;
   let result = "";
   let cursor = 0;
 
