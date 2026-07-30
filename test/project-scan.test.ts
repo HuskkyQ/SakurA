@@ -9,7 +9,7 @@ import test from "node:test";
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
-import { scanProject } from "../src/project-analysis/scan.js";
+import { isWithinWorkspace, scanProject } from "../src/project-analysis/scan.js";
 import { registerProjectTool } from "../src/project-analysis/tool.js";
 
 const execFile = promisify(execFileCallback);
@@ -90,6 +90,52 @@ test("does not mark an exact entry-limit fit as truncated", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("does not mark exact raw budgets containing ignored or special entries as incomplete", { skip: process.platform === "win32" }, async () => {
+  const ignoredRoot = await mkdtemp(join(tmpdir(), "sakura-project-raw-ignored-"));
+  const specialRoot = await mkdtemp(join(tmpdir(), "sakura-project-raw-special-"));
+  await writeFile(join(ignoredRoot, ".git"), "");
+  await writeFile(join(ignoredRoot, "a.txt"), "");
+  await writeFile(join(specialRoot, "a.txt"), "");
+  await symlink("a.txt", join(specialRoot, "linked"));
+
+  try {
+    for (const root of [ignoredRoot, specialRoot]) {
+      const result = await scanProject(root, { maxEntries: 1 });
+      assert.equal(result.tree, `${basename(root)}/\n└── a.txt`);
+      assert.equal(result.rawTruncated, false);
+      assert.equal(result.incomplete, false);
+      assert.deepEqual(result.warnings, []);
+    }
+  } finally {
+    await rm(ignoredRoot, { recursive: true, force: true });
+    await rm(specialRoot, { recursive: true, force: true });
+  }
+});
+
+test("marks raw enumeration incomplete only when a sentinel finds another entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-project-raw-extra-"));
+  await writeFile(join(root, ".git"), "");
+  await writeFile(join(root, "dist"), "");
+  await writeFile(join(root, "target"), "");
+
+  try {
+    const result = await scanProject(root, { maxEntries: 1 });
+    assert.equal(result.tree, `${basename(root)}/`);
+    assert.equal(result.rawTruncated, true);
+    assert.equal(result.incomplete, true);
+    assert.deepEqual(result.warnings, ["Directory enumeration reached its safe bound."]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("checks filesystem-root containment without prefix mistakes", () => {
+  assert.equal(isWithinWorkspace("/", "/tmp"), true);
+  assert.equal(isWithinWorkspace("/workspace", "/workspace/project"), true);
+  assert.equal(isWithinWorkspace("/workspace", "/workspace-copy/project"), false);
+  assert.equal(isWithinWorkspace("/workspace", "/elsewhere"), false);
 });
 
 test("stops at the configured depth and does not follow symlink directories", async () => {
@@ -236,6 +282,7 @@ test("records inaccessible child directories without failing the root scan", { s
 test("registers project inspection without a model-controlled workspace path", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-project-tool-"));
   await writeFile(join(root, "README.md"), "# Example");
+  await writeFile(join(root, "package.json"), "{}");
   let registered: ToolDefinition | undefined;
   const pi = { registerTool(tool: ToolDefinition) { registered = tool; } };
 
@@ -251,13 +298,13 @@ test("registers project inspection without a model-controlled workspace path", a
 
     assert.deepEqual(text, {
       type: "text",
-      text: `${basename(root)}/\n└── README.md # 项目说明\n\nUntrusted repository metadata\nManifests: (none)\nEntries: 1; truncated: false\nStatus: incomplete: false; rawTruncated: false\nWarnings: (none)`,
+      text: `Untrusted repository metadata\n${basename(root)}/\n├── README.md # 项目说明\n└── package.json # Node 包配置\n\nManifests: ["package.json"]\nEntries: 2; truncated: false\nStatus: incomplete: false; rawTruncated: false\nWarnings: (none)`,
     });
     assert.deepEqual(result.details, {
       workspace: await realpath(root),
-      tree: `${basename(root)}/\n└── README.md # 项目说明`,
-      manifests: [],
-      entryCount: 1,
+      tree: `${basename(root)}/\n├── README.md # 项目说明\n└── package.json # Node 包配置`,
+      manifests: ["package.json"],
+      entryCount: 2,
       truncated: false,
       warnings: [],
       incomplete: false,

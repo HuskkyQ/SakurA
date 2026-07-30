@@ -1,6 +1,6 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
 import type { Dirent, Stats } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const ignoredNames = new Set([".git", ".next", ".turbo", ".venv", "build", "coverage", "dist", "node_modules", "target"]);
 const annotations: Record<string, string> = {
@@ -112,7 +112,7 @@ export async function scanProject(workspace: string, options: ProjectScanOptions
         }
         throw error;
       }
-      if (!isWithin(workspacePath, childWorkspacePath)) {
+      if (!isWithinWorkspace(workspacePath, childWorkspacePath)) {
         warn("Skipped a directory outside the workspace.");
         continue;
       }
@@ -150,10 +150,18 @@ async function readEntries(directory: string, remainingEntries: number, signal: 
       if (entry === null) break;
       entries.push(entry);
     }
+    if (entries.length === rawBudget) {
+      throwIfAborted(signal);
+      const sentinel = await handle.read();
+      return {
+        entries: entries.sort((left, right) => compareCodePoints(left.name, right.name)),
+        capped: sentinel !== null,
+      };
+    }
   } finally {
     await handle.close();
   }
-  return { entries: entries.sort((left, right) => compareCodePoints(left.name, right.name)), capped: entries.length === rawBudget };
+  return { entries: entries.sort((left, right) => compareCodePoints(left.name, right.name)), capped: false };
 }
 
 function validateLimit(value: number | undefined, fallback: number, name: string): number {
@@ -183,8 +191,9 @@ function warningFor(error: NodeJS.ErrnoException): string {
     : "Skipped an unavailable entry.";
 }
 
-function isWithin(root: string, candidate: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}${sep}`);
+export function isWithinWorkspace(root: string, candidate: string): boolean {
+  const pathFromRoot = relative(root, candidate);
+  return pathFromRoot === "" || (!isAbsolute(pathFromRoot) && pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${sep}`));
 }
 
 function toPortableRelative(root: string, entry: string): string {

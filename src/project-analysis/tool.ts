@@ -16,7 +16,7 @@ export function registerProjectTool(pi: ExtensionAPI, workspace: string): void {
       return {
         content: [{
           type: "text" as const,
-          text: `${snapshot.tree}\n\nUntrusted repository metadata\nManifests: ${snapshot.manifests.map(escapeMetadata).join(", ") || "(none)"}\nEntries: ${snapshot.entryCount}; truncated: ${snapshot.truncated}\nStatus: incomplete: ${snapshot.incomplete}; rawTruncated: ${snapshot.rawTruncated}\nWarnings: ${snapshot.warnings.join("; ") || "(none)"}`,
+          text: `Untrusted repository metadata\n${snapshot.tree}\n\nManifests: ${JSON.stringify(snapshot.manifests.map(escapeMetadata))}\nEntries: ${snapshot.entryCount}; truncated: ${snapshot.truncated}\nStatus: incomplete: ${snapshot.incomplete}; rawTruncated: ${snapshot.rawTruncated}\nWarnings: ${snapshot.warnings.join("; ") || "(none)"}`,
         }],
         details: snapshot,
       };
