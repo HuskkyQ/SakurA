@@ -1,0 +1,49 @@
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+import { renderRequirements } from "./render.js";
+import { TaskCoordinator } from "../workflow/coordinator.js";
+import type { RequirementDraft } from "../workflow/types.js";
+
+const requirementParameters = Type.Object({
+  summary: Type.String({ minLength: 1 }),
+  source: StringEnum(["text", "image", "mixed"] as const),
+  items: Type.Array(Type.Object({
+    id: Type.String({ pattern: "^(BUG|FEATURE|NFR)-[1-9][0-9]*$" }),
+    kind: StringEnum(["bug", "feature", "nfr"] as const),
+    title: Type.String({ minLength: 1 }),
+    currentBehavior: Type.Optional(Type.String()),
+    expectedBehavior: Type.Optional(Type.String()),
+    evidence: Type.Optional(Type.String()),
+    scope: Type.Array(Type.String()),
+    acceptanceCriteria: Type.Array(Type.String(), { minItems: 1 }),
+  }), { minItems: 1 }),
+  questions: Type.Array(Type.Object({
+    id: Type.String({ pattern: "^Q-[1-9][0-9]*$" }),
+    question: Type.String({ minLength: 1 }),
+    hypotheses: Type.Array(Type.String(), { minItems: 2, maxItems: 3 }),
+  })),
+});
+
+export function registerRequirementsTool(pi: ExtensionAPI, coordinator: TaskCoordinator): void {
+  pi.registerTool({
+    name: "submit_requirements",
+    label: "Submit Requirements",
+    description: "Submit structured requirements for confirmation. Resubmitting requirements invalidates any prior confirmation.",
+    parameters: requirementParameters,
+    async execute(_toolCallId, params) {
+      const draft = params as RequirementDraft;
+      await coordinator.submitRequirements(draft);
+      const snapshot = coordinator.snapshot;
+
+      return {
+        content: [{ type: "text", text: renderRequirements(snapshot.requirements!) }],
+        details: {
+          requirementRevision: snapshot.requirementRevision,
+          requirementsHash: snapshot.requirementsHash,
+        },
+      };
+    },
+  });
+}
