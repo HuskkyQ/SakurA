@@ -124,6 +124,10 @@ test("does not publish a failed persistence update", async () => {
     await assert.rejects(coordinator.submitRequirements({ ...completeDraft, summary: "Changed" }), /storage unavailable/);
     await assert.rejects(coordinator.recordChangedFile("src/a.ts"), /storage unavailable/);
     assert.deepEqual(coordinator.snapshot, beforeConfirm);
+
+    store.failSaves = false;
+    await coordinator.recordChangedFile("src/a.ts");
+    assert.deepEqual(coordinator.snapshot.changedFiles, ["src/a.ts"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -179,9 +183,28 @@ test("normalizes all-confirmation input and rejects embedded requirement IDs", a
   try {
     await coordinator.submitRequirements(completeDraft);
     await assert.rejects(coordinator.confirm("XBUG-1"), /no valid requirement IDs/i);
+    await assert.rejects(coordinator.confirm("xBUG-1"), /no valid requirement IDs/i);
     const result = await coordinator.confirm("  确认全部  ");
     assert.equal(result.completed, true);
     assert.equal(coordinator.canMutate(), true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("preserves short schema prose while redacting only credential-shaped values", async () => {
+  const { root, coordinator } = await createCoordinator();
+  const summary = "token: string; secret=false; access_token: optional; Bearer token text; access_token=long-access-token-123";
+
+  try {
+    await coordinator.submitRequirements({ ...completeDraft, summary });
+    const snapshot = coordinator.snapshot;
+    const persisted = await readFile(new TaskStore(join(root, "tasks")).pathFor(snapshot.workspace), "utf8");
+
+    assert.match(snapshot.requirements?.summary ?? "", /token: string; secret=false; access_token: optional; Bearer token text/);
+    assert.doesNotMatch(snapshot.requirements?.summary ?? "", /long-access-token-123/);
+    assert.doesNotMatch(persisted, /long-access-token-123/);
+    assert.equal(snapshot.requirementsHash?.length, 64);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

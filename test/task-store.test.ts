@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { TaskStore } from "../src/workflow/task-store.js";
-import type { TaskState } from "../src/workflow/types.js";
+import { hashRequirements, TaskStore } from "../src/workflow/task-store.js";
+import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
 
 function intakeState(workspace: string): TaskState {
   return {
@@ -16,6 +16,21 @@ function intakeState(workspace: string): TaskState {
     confirmedRequirementIds: [],
     changedFiles: [],
     updatedAt: "2026-07-31T00:00:00.000Z",
+  };
+}
+
+function implementingState(
+  workspace: string,
+  requirements: RequirementDraft,
+  confirmedRequirementIds = requirements.items.map((item) => item.id),
+): TaskState {
+  return {
+    ...intakeState(workspace),
+    stage: "implementing",
+    requirementRevision: 1,
+    requirements,
+    requirementsHash: hashRequirements(requirements),
+    confirmedRequirementIds,
   };
 }
 
@@ -81,6 +96,37 @@ test("rejects malformed states and incomplete implementing states", async () => 
       },
       confirmedRequirementIds: ["BUG-1"],
     },
+    implementingState(workspace, { summary: "x", source: "text", items: [], questions: [] }),
+    implementingState(workspace, {
+        summary: "x",
+        source: "text",
+        items: [
+          { id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] },
+          { id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] },
+        ],
+        questions: [],
+      }),
+    implementingState(workspace, {
+        summary: "x",
+        source: "text",
+        items: [{ id: "NOT-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+        questions: [],
+      }),
+    implementingState(workspace, {
+        summary: "x",
+        source: "text",
+        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+        questions: [],
+      }, ["BUG-1", "FEATURE-1"]),
+    {
+      ...implementingState(workspace, {
+        summary: "x",
+        source: "text",
+        items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+        questions: [],
+      }),
+      requirementsHash: "a".repeat(64),
+    },
   ];
 
   try {
@@ -88,6 +134,38 @@ test("rejects malformed states and incomplete implementing states", async () => 
       await writeFile(store.pathFor(workspace), JSON.stringify(malformed));
       await assert.rejects(store.load(workspace), /invalid|unsupported/i);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("sanitizes blocked reasons and recomputes requirement hashes before saving", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-task-store-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(root);
+  const state: TaskState = {
+    ...intakeState(workspace),
+    stage: "blocked",
+    blockedReason: "API_KEY=blocked-secret-123",
+    requirementRevision: 1,
+    requirements: {
+      summary: "API_KEY=secret-value-123",
+      source: "text",
+      items: [{ id: "BUG-1", kind: "bug", title: "x", scope: [], acceptanceCriteria: [] }],
+      questions: [],
+    },
+    requirementsHash: "stale",
+  };
+
+  try {
+    await store.save(state);
+    const persisted = await readFile(store.pathFor(workspace), "utf8");
+    const restored = await store.load(workspace);
+
+    assert.doesNotMatch(persisted, /blocked-secret-123|secret-value-123/);
+    assert.doesNotMatch(restored?.blockedReason ?? "", /blocked-secret-123/);
+    assert.notEqual(restored?.requirementsHash, "stale");
+    assert.equal(restored?.requirementsHash, hashRequirements(restored?.requirements!));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

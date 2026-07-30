@@ -48,6 +48,9 @@ export class TaskStore {
 
     const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
     const sanitizedState = sanitizeTaskState(state);
+    if (!isTaskState(sanitizedState)) {
+      throw new Error("Invalid task state");
+    }
     try {
       await writeFile(temporaryPath, `${JSON.stringify(sanitizedState, null, 2)}\n`, { mode: 0o600 });
       await rename(temporaryPath, filePath);
@@ -71,8 +74,18 @@ export function sanitizeTaskState(state: TaskState): TaskState {
   const sanitized = structuredClone(state);
   if (sanitized.requirements) {
     sanitized.requirements = sanitizeRequirementDraft(sanitized.requirements);
+    sanitized.requirementsHash = hashRequirements(sanitized.requirements);
+  } else {
+    delete sanitized.requirementsHash;
+  }
+  if (sanitized.blockedReason !== undefined) {
+    sanitized.blockedReason = sanitizeText(sanitized.blockedReason);
   }
   return sanitized;
+}
+
+export function hashRequirements(draft: RequirementDraft): string {
+  return createHash("sha256").update(JSON.stringify(draft)).digest("hex");
 }
 
 function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoException {
@@ -104,12 +117,12 @@ function isTaskState(value: unknown): value is TaskState {
   const confirmedRequirementIds = value.confirmedRequirementIds;
   return isRequirementDraft(requirements)
     && typeof requirementsHash === "string"
-    && /^[a-f0-9]{64}$/.test(requirementsHash)
+    && requirementsHash === hashRequirements(sanitizeRequirementDraft(requirements))
     && isNonNegativeInteger(requirementRevision)
     && requirementRevision > 0
     && isStringArray(confirmedRequirementIds)
     && requirements.questions.length === 0
-    && requirements.items.every((item) => confirmedRequirementIds.includes(item.id));
+    && hasExactRequirementIds(requirements.items, confirmedRequirementIds);
 }
 
 function isRequirementDraft(value: unknown): value is RequirementDraft {
@@ -117,7 +130,9 @@ function isRequirementDraft(value: unknown): value is RequirementDraft {
     && typeof value.summary === "string"
     && (value.source === "text" || value.source === "image" || value.source === "mixed")
     && Array.isArray(value.items)
+    && value.items.length > 0
     && value.items.every(isRequirementItem)
+    && hasUniqueRequirementIds(value.items)
     && Array.isArray(value.questions)
     && value.questions.every(isRequirementQuestion);
 }
@@ -125,6 +140,7 @@ function isRequirementDraft(value: unknown): value is RequirementDraft {
 function isRequirementItem(value: unknown): value is RequirementItem {
   return isRecord(value)
     && typeof value.id === "string"
+    && /^(?:BUG|FEATURE|NFR)-\d+$/.test(value.id)
     && (value.kind === "bug" || value.kind === "feature" || value.kind === "nfr")
     && typeof value.title === "string"
     && optionalString(value, "currentBehavior")
@@ -169,6 +185,18 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
+function hasUniqueRequirementIds(items: RequirementItem[]): boolean {
+  return new Set(items.map((item) => item.id)).size === items.length;
+}
+
+function hasExactRequirementIds(items: RequirementItem[], confirmedIds: string[]): boolean {
+  const itemIds = new Set(items.map((item) => item.id));
+  const confirmed = new Set(confirmedIds);
+  return confirmedIds.length === itemIds.size
+    && confirmed.size === itemIds.size
+    && [...confirmed].every((id) => itemIds.has(id));
+}
+
 function sanitizeRequirementItem(item: RequirementItem): RequirementItem {
   const sanitized: RequirementItem = {
     ...item,
@@ -193,6 +221,6 @@ function sanitizeRequirementQuestion(question: RequirementQuestion): Requirement
 function sanitizeText(value: string): string {
   return value
     .replace(/sk-[A-Za-z0-9_-]{10,}/g, "[REDACTED]")
-    .replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret)\s*([:=])\s*[^\s,;]+/gi, "$1$2[REDACTED]")
-    .replace(/\bbearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [REDACTED]");
+    .replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret)\s*([:=])\s*[^\s,;]{12,}/gi, "$1$2[REDACTED]")
+    .replace(/\bbearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [REDACTED]");
 }

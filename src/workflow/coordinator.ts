@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 
-import { sanitizeRequirementDraft, TaskStore } from "./task-store.js";
+import { hashRequirements, sanitizeRequirementDraft, TaskStore } from "./task-store.js";
 import type { RequirementDraft, TaskState } from "./types.js";
 
 export class TaskCoordinator {
@@ -67,7 +66,7 @@ export class TaskCoordinator {
       const normalizedInput = input.trim();
       const selectedIds = normalizedInput === "全部确认" || normalizedInput === "确认全部"
         ? requirements.items.map((item) => item.id)
-        : [...new Set(normalizedInput.match(/(?<![A-Z0-9_])(?:BUG|FEATURE|NFR)-\d+(?![A-Z0-9_])/g) ?? [])]
+        : [...new Set(normalizedInput.match(/(?<![A-Za-z0-9_])(?:BUG|FEATURE|NFR)-\d+(?![A-Za-z0-9_])/g) ?? [])]
           .filter((id) => itemIds.has(id));
       if (selectedIds.length === 0) {
         throw new Error("No valid requirement IDs were confirmed");
@@ -106,8 +105,4 @@ export class TaskCoordinator {
     this.mutationQueue = result.then(() => undefined, () => undefined);
     return result;
   }
-}
-
-function hashRequirements(draft: RequirementDraft): string {
-  return createHash("sha256").update(JSON.stringify(draft)).digest("hex");
 }
