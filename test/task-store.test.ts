@@ -80,6 +80,7 @@ test("rejects malformed states and incomplete implementing states", async () => 
   const store = new TaskStore(root);
   const malformedStates: unknown[] = [
     { ...intakeState(workspace), stage: "unknown" },
+    { ...intakeState(workspace), unexpectedSecret: "API_KEY=secret-value-123" },
     { ...intakeState(workspace), changedFiles: [1] },
     { ...intakeState(workspace), blockedReason: 1 },
     { ...intakeState(workspace), stage: "implementing", requirementRevision: 1 },
@@ -167,6 +168,22 @@ test("rejects malformed states and incomplete implementing states", async () => 
       await writeFile(store.pathFor(workspace), JSON.stringify(malformed));
       await assert.rejects(store.load(workspace), /invalid|unsupported/i);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("does not retain undeclared task-state fields when saving", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-task-store-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(root);
+  const state = { ...intakeState(workspace), leakedCredential: "API_KEY=secret-value-123" };
+
+  try {
+    await store.save(state);
+    const persisted = await readFile(store.pathFor(workspace), "utf8");
+    assert.doesNotMatch(persisted, /leakedCredential|secret-value-123/);
+    assert.deepEqual(await store.load(workspace), intakeState(workspace));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

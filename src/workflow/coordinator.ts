@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import { hashRequirements, sanitizeRequirementDraft, TaskStore } from "./task-store.js";
+import { assertValidRequirementDraft, hashRequirements, sanitizeRequirementDraft, TaskStore } from "./task-store.js";
 import type { RequirementDraft, TaskState } from "./types.js";
 
 export class TaskCoordinator {
@@ -36,6 +36,7 @@ export class TaskCoordinator {
 
   async submitRequirements(draft: RequirementDraft): Promise<void> {
     await this.enqueue(async () => {
+      assertValidRequirementDraft(draft);
       const requirements = sanitizeRequirementDraft(structuredClone(draft));
       const nextState: TaskState = {
         ...this.state,

@@ -62,26 +62,104 @@ export class TaskStore {
 }
 
 export function sanitizeRequirementDraft(draft: RequirementDraft): RequirementDraft {
+  assertValidRequirementDraft(draft);
   return {
-    ...draft,
     summary: sanitizeText(draft.summary),
+    source: draft.source,
     items: draft.items.map(sanitizeRequirementItem),
     questions: draft.questions.map(sanitizeRequirementQuestion),
   };
 }
 
 export function sanitizeTaskState(state: TaskState): TaskState {
-  const sanitized = structuredClone(state);
-  if (sanitized.requirements) {
-    sanitized.requirements = sanitizeRequirementDraft(sanitized.requirements);
+  const sanitized: TaskState = {
+    version: state.version,
+    workspace: state.workspace,
+    stage: state.stage,
+    requirementRevision: state.requirementRevision,
+    confirmedRequirementIds: [...state.confirmedRequirementIds],
+    changedFiles: [...state.changedFiles],
+    updatedAt: state.updatedAt,
+  };
+  if (state.requirements !== undefined) {
+    sanitized.requirements = sanitizeRequirementDraft(state.requirements);
     sanitized.requirementsHash = hashRequirements(sanitized.requirements);
-  } else {
-    delete sanitized.requirementsHash;
   }
-  if (sanitized.blockedReason !== undefined) {
-    sanitized.blockedReason = sanitizeText(sanitized.blockedReason);
+  if (state.blockedReason !== undefined) {
+    sanitized.blockedReason = sanitizeText(state.blockedReason);
   }
   return sanitized;
+}
+
+export function assertValidRequirementDraft(value: unknown): asserts value is RequirementDraft {
+  const issues: string[] = [];
+  if (!isRecord(value)) {
+    throw new Error("Invalid requirements: must be an object");
+  }
+
+  assertOnlyKeys(value, ["summary", "source", "items", "questions"], "requirements", issues);
+  assertNonEmptyString(value.summary, "summary", issues);
+  if (value.source !== "text" && value.source !== "image" && value.source !== "mixed") {
+    issues.push("source must be text, image, or mixed");
+  }
+
+  if (!Array.isArray(value.items) || value.items.length === 0) {
+    issues.push("items must contain at least one item");
+  } else {
+    const ids = new Set<string>();
+    value.items.forEach((item, index) => {
+      const itemPath = `items[${index}]`;
+      if (!isRecord(item)) {
+        issues.push(`${itemPath} must be an object`);
+        return;
+      }
+      assertOnlyKeys(item, ["id", "kind", "title", "currentBehavior", "expectedBehavior", "evidence", "scope", "acceptanceCriteria"], itemPath, issues);
+      if (typeof item.id !== "string" || !/^(BUG|FEATURE|NFR)-[1-9][0-9]*$/.test(item.id)) {
+        issues.push(`${itemPath}.id is invalid`);
+      } else {
+        if (ids.has(item.id)) issues.push(`duplicate item ID ${item.id}`);
+        ids.add(item.id);
+        const prefix = item.id.split("-", 1)[0];
+        const expectedKind = prefix === "BUG" ? "bug" : prefix === "FEATURE" ? "feature" : "nfr";
+        if (item.kind !== expectedKind) issues.push(`${itemPath} ID-kind mismatch`);
+      }
+      if (item.kind !== "bug" && item.kind !== "feature" && item.kind !== "nfr") {
+        issues.push(`${itemPath}.kind is invalid`);
+      }
+      assertNonEmptyString(item.title, `${itemPath}.title`, issues);
+      for (const key of ["currentBehavior", "expectedBehavior", "evidence"] as const) {
+        if (hasOwn(item, key)) assertNonEmptyString(item[key], `${itemPath}.${key}`, issues);
+      }
+      assertStringArray(item.scope, `${itemPath}.scope`, issues);
+      assertStringArray(item.acceptanceCriteria, `${itemPath}.acceptanceCriteria`, issues, 1);
+    });
+  }
+
+  if (!Array.isArray(value.questions)) {
+    issues.push("questions must be an array");
+  } else {
+    const ids = new Set<string>();
+    value.questions.forEach((question, index) => {
+      const questionPath = `questions[${index}]`;
+      if (!isRecord(question)) {
+        issues.push(`${questionPath} must be an object`);
+        return;
+      }
+      assertOnlyKeys(question, ["id", "question", "hypotheses"], questionPath, issues);
+      if (typeof question.id !== "string" || !/^Q-[1-9][0-9]*$/.test(question.id)) {
+        issues.push(`${questionPath}.id is invalid`);
+      } else {
+        if (ids.has(question.id)) issues.push(`duplicate question ID ${question.id}`);
+        ids.add(question.id);
+      }
+      assertNonEmptyString(question.question, `${questionPath}.question`, issues);
+      assertStringArray(question.hypotheses, `${questionPath}.hypotheses`, issues, 2, 3);
+    });
+  }
+
+  if (issues.length > 0) {
+    throw new Error(`Invalid requirements: ${issues.join("; ")}`);
+  }
 }
 
 export function hashRequirements(draft: RequirementDraft): string {
@@ -94,6 +172,7 @@ function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoEx
 
 function isTaskState(value: unknown): value is TaskState {
   if (!isRecord(value)
+    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "blockedReason", "updatedAt"])
     || value.version !== 1
     || typeof value.workspace !== "string"
     || !isWorkflowStage(value.stage)
@@ -140,38 +219,12 @@ function isTaskState(value: unknown): value is TaskState {
 }
 
 function isRequirementDraft(value: unknown): value is RequirementDraft {
-  return isRecord(value)
-    && typeof value.summary === "string"
-    && (value.source === "text" || value.source === "image" || value.source === "mixed")
-    && Array.isArray(value.items)
-    && value.items.length > 0
-    && value.items.every(isRequirementItem)
-    && hasUniqueRequirementIds(value.items)
-    && Array.isArray(value.questions)
-    && value.questions.every(isRequirementQuestion);
-}
-
-function isRequirementItem(value: unknown): value is RequirementItem {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && hasValidRequirementId(value.id, value.kind)
-    && typeof value.title === "string"
-    && optionalString(value, "currentBehavior")
-    && optionalString(value, "expectedBehavior")
-    && optionalString(value, "evidence")
-    && isStringArray(value.scope)
-    && isStringArray(value.acceptanceCriteria)
-    && value.acceptanceCriteria.length > 0;
-}
-
-function isRequirementQuestion(value: unknown): value is RequirementQuestion {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && /^Q-[1-9][0-9]*$/.test(value.id)
-    && typeof value.question === "string"
-    && isStringArray(value.hypotheses)
-    && value.hypotheses.length >= 2
-    && value.hypotheses.length <= 3;
+  try {
+    assertValidRequirementDraft(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -180,10 +233,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasOwn(value: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function optionalString(value: Record<string, unknown>, key: string): boolean {
-  return !hasOwn(value, key) || typeof value[key] === "string";
 }
 
 function isWorkflowStage(value: unknown): boolean {
@@ -202,10 +251,6 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
-function hasUniqueRequirementIds(items: RequirementItem[]): boolean {
-  return new Set(items.map((item) => item.id)).size === items.length;
-}
-
 function hasExactRequirementIds(items: RequirementItem[], confirmedIds: string[]): boolean {
   const itemIds = new Set(items.map((item) => item.id));
   const confirmed = new Set(confirmedIds);
@@ -214,16 +259,10 @@ function hasExactRequirementIds(items: RequirementItem[], confirmedIds: string[]
     && [...confirmed].every((id) => itemIds.has(id));
 }
 
-function hasValidRequirementId(id: string, kind: unknown): boolean {
-  const match = /^(BUG|FEATURE|NFR)-[1-9][0-9]*$/.exec(id);
-  return (match?.[1] === "BUG" && kind === "bug")
-    || (match?.[1] === "FEATURE" && kind === "feature")
-    || (match?.[1] === "NFR" && kind === "nfr");
-}
-
 function sanitizeRequirementItem(item: RequirementItem): RequirementItem {
   const sanitized: RequirementItem = {
-    ...item,
+    id: item.id,
+    kind: item.kind,
     title: sanitizeText(item.title),
     scope: item.scope.map(sanitizeText),
     acceptanceCriteria: item.acceptanceCriteria.map(sanitizeText),
@@ -236,10 +275,37 @@ function sanitizeRequirementItem(item: RequirementItem): RequirementItem {
 
 function sanitizeRequirementQuestion(question: RequirementQuestion): RequirementQuestion {
   return {
-    ...question,
+    id: question.id,
     question: sanitizeText(question.question),
     hypotheses: question.hypotheses.map(sanitizeText),
   };
+}
+
+function assertOnlyKeys(value: Record<string, unknown>, allowed: readonly string[], path: string, issues: string[]): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) issues.push(`${path} contains undeclared field ${key}`);
+  }
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function assertNonEmptyString(value: unknown, path: string, issues: string[]): void {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    issues.push(`${path} must be a non-empty string`);
+  }
+}
+
+function assertStringArray(value: unknown, path: string, issues: string[], minItems = 0, maxItems?: number): void {
+  if (!Array.isArray(value)) {
+    issues.push(`${path} must be an array`);
+    return;
+  }
+  if (value.length < minItems || (maxItems !== undefined && value.length > maxItems)) {
+    issues.push(`${path} must contain ${maxItems === undefined ? `at least ${minItems}` : `${minItems} to ${maxItems}`} values`);
+  }
+  value.forEach((entry, index) => assertNonEmptyString(entry, `${path}[${index}]`, issues));
 }
 
 function sanitizeText(value: string): string {

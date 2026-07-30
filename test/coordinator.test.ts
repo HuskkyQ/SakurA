@@ -87,6 +87,84 @@ test("does not confirm a draft while questions remain", async () => {
   }
 });
 
+test("rejects undeclared requirement fields before persistence", async () => {
+  const { root, coordinator } = await createCoordinator();
+  const store = new TaskStore(join(root, "tasks"));
+  const unsafeDraft = {
+    ...completeDraft,
+    secret: "API_KEY=secret-value-123",
+    items: [{ ...completeDraft.items[0]!, credential: "sk-test-secret-1234567890" }],
+  };
+
+  try {
+    await assert.rejects(
+      coordinator.submitRequirements(unsafeDraft as RequirementDraft),
+      /Invalid requirements:.*undeclared/i,
+    );
+    assert.equal(coordinator.snapshot.requirements, undefined);
+    await assert.rejects(readFile(store.pathFor(coordinator.snapshot.workspace), "utf8"), /ENOENT/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects invalid requirement semantics before persistence", async () => {
+  const { root, coordinator } = await createCoordinator();
+  const invalidDrafts: Array<{ draft: RequirementDraft; message: RegExp }> = [
+    {
+      draft: { ...completeDraft, summary: " " },
+      message: /Invalid requirements: summary/i,
+    },
+    {
+      draft: {
+        ...completeDraft,
+        items: [completeDraft.items[0]!, { ...completeDraft.items[0]!, title: "duplicate" }],
+      },
+      message: /Invalid requirements: duplicate item ID/i,
+    },
+    {
+      draft: {
+        ...completeDraft,
+        items: [{ ...completeDraft.items[0]!, kind: "feature" }],
+      },
+      message: /Invalid requirements: items\[0\] ID-kind mismatch/i,
+    },
+    {
+      draft: {
+        ...completeDraft,
+        questions: [
+          { id: "Q-1", question: "x", hypotheses: ["a", "b"] },
+          { id: "Q-1", question: "y", hypotheses: ["a", "b"] },
+        ],
+      },
+      message: /Invalid requirements: duplicate question ID/i,
+    },
+    {
+      draft: {
+        ...completeDraft,
+        items: [{ ...completeDraft.items[0]!, acceptanceCriteria: [""] }],
+      },
+      message: /Invalid requirements: items\[0\].acceptanceCriteria\[0\]/i,
+    },
+    {
+      draft: {
+        ...completeDraft,
+        questions: [{ id: "Q-1", question: "x", hypotheses: ["only one"] }],
+      },
+      message: /Invalid requirements: questions\[0\].hypotheses/i,
+    },
+  ];
+
+  try {
+    for (const { draft, message } of invalidDrafts) {
+      await assert.rejects(coordinator.submitRequirements(draft), message);
+    }
+    assert.equal(coordinator.snapshot.requirements, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("resubmitting requirements clears confirmations and starts revision two", async () => {
   const { root, coordinator } = await createCoordinator();
 

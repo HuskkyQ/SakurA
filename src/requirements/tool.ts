@@ -4,7 +4,6 @@ import { Type } from "typebox";
 
 import { renderRequirements } from "./render.js";
 import { TaskCoordinator } from "../workflow/coordinator.js";
-import type { RequirementDraft } from "../workflow/types.js";
 
 const requirementParameters = Type.Object({
   summary: Type.String({ minLength: 1 }),
@@ -18,13 +17,13 @@ const requirementParameters = Type.Object({
     evidence: Type.Optional(Type.String()),
     scope: Type.Array(Type.String()),
     acceptanceCriteria: Type.Array(Type.String(), { minItems: 1 }),
-  }), { minItems: 1 }),
+  }, { additionalProperties: false }), { minItems: 1 }),
   questions: Type.Array(Type.Object({
     id: Type.String({ pattern: "^Q-[1-9][0-9]*$" }),
     question: Type.String({ minLength: 1 }),
     hypotheses: Type.Array(Type.String(), { minItems: 2, maxItems: 3 }),
-  })),
-});
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
 
 export function registerRequirementsTool(pi: ExtensionAPI, coordinator: TaskCoordinator): void {
   pi.registerTool({
@@ -33,8 +32,7 @@ export function registerRequirementsTool(pi: ExtensionAPI, coordinator: TaskCoor
     description: "Submit the complete current requirement list before editing. Resubmitting creates a new revision and invalidates confirmation.",
     parameters: requirementParameters,
     async execute(_toolCallId, params) {
-      const draft = params as RequirementDraft;
-      await coordinator.submitRequirements(draft);
+      await coordinator.submitRequirements(params);
       const snapshot = coordinator.snapshot;
 
       return {

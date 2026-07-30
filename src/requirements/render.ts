@@ -15,7 +15,7 @@ const sourceLabels: Record<RequirementDraft["source"], string> = {
 export function renderRequirements(draft: RequirementDraft): string {
   const lines = [
     "需求拆解",
-    `摘要：${draft.summary}`,
+    `摘要：${renderText(draft.summary)}`,
     `来源：${sourceLabels[draft.source]}`,
     "",
   ];
@@ -38,21 +38,27 @@ export function renderRequirements(draft: RequirementDraft): string {
 }
 
 function renderItem(lines: string[], item: RequirementItem): void {
-  lines.push(`${item.id}｜${kindLabels[item.kind]}`, `标题：${item.title}`);
-  if (item.currentBehavior) lines.push(`当前行为：${item.currentBehavior}`);
-  if (item.expectedBehavior) lines.push(`期望行为：${item.expectedBehavior}`);
-  if (item.evidence) lines.push(`证据：${item.evidence}`);
-  if (item.scope.length > 0) lines.push(`范围：${item.scope.join("、")}`);
+  lines.push(`${renderText(item.id)}｜${kindLabels[item.kind]}`, `标题：${renderText(item.title)}`);
+  if (item.currentBehavior) lines.push(`当前行为：${renderText(item.currentBehavior)}`);
+  if (item.expectedBehavior) lines.push(`期望行为：${renderText(item.expectedBehavior)}`);
+  if (item.evidence) lines.push(`证据：${renderText(item.evidence)}`);
+  if (item.scope.length > 0) lines.push(`范围：${item.scope.map(renderText).join("、")}`);
   for (const criterion of item.acceptanceCriteria) {
-    lines.push(`验收：${criterion}`);
+    lines.push(`验收：${renderText(criterion)}`);
   }
   lines.push("");
 }
 
 function renderQuestion(lines: string[], question: RequirementQuestion): void {
-  lines.push(`${question.id}｜待确认`, `问题：${question.question}`);
+  lines.push(`${renderText(question.id)}｜待确认`, `问题：${renderText(question.question)}`);
   question.hypotheses.forEach((hypothesis, index) => {
-    lines.push(`${String.fromCharCode(65 + index)}. ${hypothesis}`);
+    lines.push(`${String.fromCharCode(65 + index)}. ${renderText(hypothesis)}`);
   });
   lines.push("");
+}
+
+function renderText(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, " ↵ ")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
 }
