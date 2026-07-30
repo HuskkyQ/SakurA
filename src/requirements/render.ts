@@ -59,6 +59,6 @@ function renderQuestion(lines: string[], question: RequirementQuestion): void {
 
 function renderText(value: string): string {
   return value
-    .replace(/[\r\n]+/g, " ↵ ")
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
+    .replace(/[\r\n\u2028\u2029]+/g, " ↵ ")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "");
 }

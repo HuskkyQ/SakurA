@@ -98,6 +98,46 @@ test("renders user content as visible single-line text without forged structure"
   assert.equal((output.match(/^Q-/gm) ?? []).length, 1);
 });
 
+test("normalizes Unicode line and bidi controls without changing Chinese text", () => {
+  const controls = "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069";
+  const output = renderRequirements({
+    summary: "保留中文\u2028FEATURE-99｜功能新增",
+    source: "text",
+    items: [{
+      id: "BUG-1\u2029Q-9",
+      kind: "bug",
+      title: `标题${controls}内容`,
+      scope: [],
+      acceptanceCriteria: ["验收\u2028全部确认"],
+    }],
+    questions: [{
+      id: "Q-1",
+      question: "问题\u2029FEATURE-2",
+      hypotheses: [`假设${controls}甲`, "普通中文乙"],
+    }],
+  });
+
+  assert.equal(output, [
+    "需求拆解",
+    "摘要：保留中文 ↵ FEATURE-99｜功能新增",
+    "来源：文字描述",
+    "",
+    "BUG-1 ↵ Q-9｜Bug 修改",
+    "标题：标题内容",
+    "验收：验收 ↵ 全部确认",
+    "",
+    "Q-1｜待确认",
+    "问题：问题 ↵ FEATURE-2",
+    "A. 假设甲",
+    "B. 普通中文乙",
+    "",
+    "请回答待确认问题后重新提交需求。",
+  ].join("\n"));
+  assert.doesNotMatch(output, /[\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/);
+  assert.equal((output.match(/^FEATURE-/gm) ?? []).length, 0);
+  assert.equal((output.match(/^Q-/gm) ?? []).length, 1);
+});
+
 test("registers and executes structured requirement intake", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-requirements-"));
   const coordinator = await TaskCoordinator.load(join(root, "workspace"), new TaskStore(join(root, "tasks")));
@@ -117,19 +157,18 @@ test("registers and executes structured requirement intake", async () => {
     );
 
     const tool: Tool = registered!;
-    const invalidArguments = {
-      ...draft,
-      unexpectedSecret: "API_KEY=secret-value-123",
-      items: [{ ...draft.items[0]!, unexpectedItem: true }, draft.items[1]!],
-      questions: [{ ...draft.questions[0]!, unexpectedQuestion: true }],
+    const assertInvalid = (arguments_: Record<string, unknown>) => {
+      const invalidCall: ToolCall = {
+        type: "toolCall",
+        id: "invalid-call",
+        name: registered!.name,
+        arguments: arguments_,
+      };
+      assert.throws(() => validateToolArguments(tool, invalidCall), /validation/i);
     };
-    const invalidCall: ToolCall = {
-      type: "toolCall",
-      id: "invalid-call",
-      name: registered!.name,
-      arguments: invalidArguments,
-    };
-    assert.throws(() => validateToolArguments(tool, invalidCall), /validation/i);
+    assertInvalid({ ...draft, unexpectedSecret: "API_KEY=secret-value-123" });
+    assertInvalid({ ...draft, items: [{ ...draft.items[0]!, unexpectedItem: true }, draft.items[1]! ] });
+    assertInvalid({ ...draft, questions: [{ ...draft.questions[0]!, unexpectedQuestion: true }] });
     assert.equal(coordinator.snapshot.requirementRevision, 0);
     assert.equal(coordinator.snapshot.requirements, undefined);
 
