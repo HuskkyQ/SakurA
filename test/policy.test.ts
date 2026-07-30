@@ -246,6 +246,32 @@ test("URL scanning preserves trailing punctuation and sanitizes following prose"
   );
 });
 
+test("URL authority punctuation returns to ordinary text after host parsing", () => {
+  for (const [value, expected] of [
+    [
+      "https://user:secret@example.com,TOKEN=secret",
+      "https://user:[REDACTED]@example.com,TOKEN=[REDACTED]",
+    ],
+    [
+      "https://user:secret@example.com;PASSWORD=secret",
+      "https://user:[REDACTED]@example.com;PASSWORD=[REDACTED]",
+    ],
+    [
+      "https://example.com,TOKEN=secret",
+      "https://example.com,TOKEN=[REDACTED]",
+    ],
+  ] as const) {
+    assert.equal(sanitizeText(value), expected, value);
+  }
+});
+
+test("URL path retains legal comma and semicolon characters", () => {
+  assert.equal(
+    sanitizeText("https://example.com/a,b;c"),
+    "https://example.com/a,b;c",
+  );
+});
+
 test("extension rejects external and symlink-escaping paths but permits new internal write targets", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-workspace-"));
   const outside = await mkdtemp(join(tmpdir(), "sakura-policy-outside-"));

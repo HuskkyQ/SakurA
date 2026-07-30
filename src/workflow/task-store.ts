@@ -413,8 +413,7 @@ function sanitizeUrlsAndExplicitFields(value: string): string {
 
 function sanitizeUrl(value: string): string {
   const schemeEnd = value.indexOf("://") + 3;
-  const authorityLength = value.slice(schemeEnd).search(/[/?#]/u);
-  const authorityEnd = authorityLength < 0 ? value.length : schemeEnd + authorityLength;
+  const authorityEnd = findUrlAuthorityEnd(value, schemeEnd);
   let authority = value.slice(schemeEnd, authorityEnd);
   const userinfoEnd = authority.lastIndexOf("@");
 
@@ -428,6 +427,25 @@ function sanitizeUrl(value: string): string {
     .map((part) => /^[/?#&]$/u.test(part) ? part : sanitizeExplicitFields(part))
     .join("");
   return `${value.slice(0, schemeEnd)}${authority}${suffix}`;
+}
+
+function findUrlAuthorityEnd(value: string, schemeEnd: number): number {
+  let componentEnd = value.length;
+  for (let index = schemeEnd; index < value.length; index += 1) {
+    if (value[index] === "/" || value[index] === "?" || value[index] === "#") {
+      componentEnd = index;
+      break;
+    }
+  }
+
+  const userinfoEnd = value.lastIndexOf("@", componentEnd - 1);
+  const hostStart = userinfoEnd >= schemeEnd ? userinfoEnd + 1 : schemeEnd;
+  for (let index = hostStart; index < componentEnd; index += 1) {
+    if (value[index] === "," || value[index] === ";" || value[index] === "'") {
+      return index;
+    }
+  }
+  return componentEnd;
 }
 
 function sanitizeUrlUserinfo(userinfo: string): string {
