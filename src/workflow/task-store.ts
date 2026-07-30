@@ -391,9 +391,20 @@ export function sanitizeText(value: string): string {
     .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
     .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "[REDACTED PRIVATE KEY]")
     .replace(
-      /(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\1(\s*[:=]\s*)(?:(["'])([^\r\n]*?)\4|(\$\{[^}\r\n]+\}|[^\r\n,;'"{}]+))/gi,
+      /\b([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)(@)/gi,
+      (match, prefix: string, userinfo: string, suffix: string) => {
+        const separator = userinfo.indexOf(":");
+        const candidate = separator >= 0 ? userinfo.slice(separator + 1) : userinfo;
+        if (isCredentialPlaceholder(candidate)) return match;
+        const username = separator >= 0 ? userinfo.slice(0, separator) : undefined;
+        return `${prefix}${username === undefined ? "" : `${username}:`}[REDACTED]${suffix}`;
+      },
+    )
+    .replace(
+      /(?<![a-z0-9_/-])(-{0,2})(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\2(\s*[:=]\s*)(?:(["'])([^\r\n]*?)\5|(\$\{[^}\r\n]+\}|[^\r\n,;'"{}]+))/gi,
       (
         match,
+        leadingDashes: string,
         nameQuote: string,
         name: string,
         separator: string,
@@ -404,21 +415,11 @@ export function sanitizeText(value: string): string {
         const candidate = quotedCandidate ?? unquotedCandidate ?? "";
         return isCredentialPlaceholder(candidate)
           ? match
-          : `${nameQuote}${name}${nameQuote}${separator}${valueQuote ?? ""}[REDACTED]${valueQuote ?? ""}`;
+          : `${leadingDashes}${nameQuote}${name}${nameQuote}${separator}${valueQuote ?? ""}[REDACTED]${valueQuote ?? ""}`;
       },
     )
     .replace(/\bbearer\s+([^\s,;'"{}]+)/gi,
-      (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]")
-    .replace(
-      /\b([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)(@)/gi,
-      (match, prefix: string, userinfo: string, suffix: string) => {
-        const separator = userinfo.indexOf(":");
-        const candidate = separator >= 0 ? userinfo.slice(separator + 1) : userinfo;
-        if (isCredentialPlaceholder(candidate)) return match;
-        const username = separator >= 0 ? userinfo.slice(0, separator) : undefined;
-        return `${prefix}${username === undefined ? "" : `${username}:`}[REDACTED]${suffix}`;
-      },
-    );
+      (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]");
 }
 
 function isCredentialPlaceholder(value: string): boolean {

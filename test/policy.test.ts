@@ -200,8 +200,16 @@ test("unquoted password phrases are redacted without leaking trailing words", ()
   );
 });
 
+test("ordinary sensitive fields remain strictly redacted outside URLs", () => {
+  assert.equal(sanitizeText("TOKEN=secret"), "TOKEN=[REDACTED]");
+});
+
 test("URL userinfo credentials are redacted while preserving parseable URL structure", () => {
   for (const [value, expected] of [
+    ["https://token:alphabeticsecret@example.com/path", "https://token:[REDACTED]@example.com/path"],
+    ["https://token:demo@example.com/path", "https://token:demo@example.com/path"],
+    ["https://my_token:demo@example.com/path", "https://my_token:demo@example.com/path"],
+    ["https://user:secret:part@example.com/path", "https://user:[REDACTED]@example.com/path"],
     ["https://alphabeticsecret@example.com/path", "https://[REDACTED]@example.com/path"],
     ["https://:alphabeticsecret@example.com/path", "https://:[REDACTED]@example.com/path"],
     ["rediss://app:redispassword@cache.example/0", "rediss://app:[REDACTED]@cache.example/0"],
