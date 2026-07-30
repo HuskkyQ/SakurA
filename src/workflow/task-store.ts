@@ -387,39 +387,76 @@ function assertStringArray(value: unknown, path: string, issues: string[], minIt
 }
 
 export function sanitizeText(value: string): string {
-  return value
+  const sanitized = value
     .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
-    .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "[REDACTED PRIVATE KEY]")
-    .replace(
-      /\b([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)(@)/gi,
-      (match, prefix: string, userinfo: string, suffix: string) => {
-        const separator = userinfo.indexOf(":");
-        const candidate = separator >= 0 ? userinfo.slice(separator + 1) : userinfo;
-        if (isCredentialPlaceholder(candidate)) return match;
-        const username = separator >= 0 ? userinfo.slice(0, separator) : undefined;
-        return `${prefix}${username === undefined ? "" : `${username}:`}[REDACTED]${suffix}`;
-      },
-    )
-    .replace(
-      /(?<![a-z0-9_/-])(-{0,2})(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\2(\s*[:=]\s*)(?:(["'])([^\r\n]*?)\5|(\$\{[^}\r\n]+\}|[^\r\n,;'"{}]+))/gi,
-      (
-        match,
-        leadingDashes: string,
-        nameQuote: string,
-        name: string,
-        separator: string,
-        valueQuote: string | undefined,
-        quotedCandidate: string | undefined,
-        unquotedCandidate: string | undefined,
-      ) => {
-        const candidate = quotedCandidate ?? unquotedCandidate ?? "";
-        return isCredentialPlaceholder(candidate)
-          ? match
-          : `${leadingDashes}${nameQuote}${name}${nameQuote}${separator}${valueQuote ?? ""}[REDACTED]${valueQuote ?? ""}`;
-      },
-    )
+    .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "[REDACTED PRIVATE KEY]");
+
+  return sanitizeUrlsAndExplicitFields(sanitized)
     .replace(/\bbearer\s+([^\s,;'"{}]+)/gi,
       (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]");
+}
+
+function sanitizeUrlsAndExplicitFields(value: string): string {
+  const urlPattern = /\b[a-z][a-z0-9+.-]*:\/\/[^\s,;'"`]+/gi;
+  let result = "";
+  let cursor = 0;
+
+  for (const match of value.matchAll(urlPattern)) {
+    const index = match.index;
+    result += sanitizeExplicitFields(value.slice(cursor, index));
+    result += sanitizeUrl(match[0]);
+    cursor = index + match[0].length;
+  }
+
+  return result + sanitizeExplicitFields(value.slice(cursor));
+}
+
+function sanitizeUrl(value: string): string {
+  const schemeEnd = value.indexOf("://") + 3;
+  const authorityLength = value.slice(schemeEnd).search(/[/?#]/u);
+  const authorityEnd = authorityLength < 0 ? value.length : schemeEnd + authorityLength;
+  let authority = value.slice(schemeEnd, authorityEnd);
+  const userinfoEnd = authority.lastIndexOf("@");
+
+  if (userinfoEnd >= 0) {
+    const userinfo = authority.slice(0, userinfoEnd);
+    authority = `${sanitizeUrlUserinfo(userinfo)}@${authority.slice(userinfoEnd + 1)}`;
+  }
+
+  const suffix = value.slice(authorityEnd)
+    .split(/([/?#&])/u)
+    .map((part) => /^[/?#&]$/u.test(part) ? part : sanitizeExplicitFields(part))
+    .join("");
+  return `${value.slice(0, schemeEnd)}${authority}${suffix}`;
+}
+
+function sanitizeUrlUserinfo(userinfo: string): string {
+  const separator = userinfo.indexOf(":");
+  const candidate = separator >= 0 ? userinfo.slice(separator + 1) : userinfo;
+  if (isCredentialPlaceholder(candidate)) return userinfo;
+  const username = separator >= 0 ? userinfo.slice(0, separator) : undefined;
+  return `${username === undefined ? "" : `${username}:`}[REDACTED]`;
+}
+
+function sanitizeExplicitFields(value: string): string {
+  return value.replace(
+    /(?<![a-z0-9_-])(-{0,2})(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\2(\s*[:=]\s*)(?:(["'])([^\r\n]*?)\5|(\$\{[^}\r\n]+\}|[^\r\n,;'"{}]+))/gi,
+    (
+      match,
+      leadingDashes: string,
+      nameQuote: string,
+      name: string,
+      separator: string,
+      valueQuote: string | undefined,
+      quotedCandidate: string | undefined,
+      unquotedCandidate: string | undefined,
+    ) => {
+      const candidate = quotedCandidate ?? unquotedCandidate ?? "";
+      return isCredentialPlaceholder(candidate)
+        ? match
+        : `${leadingDashes}${nameQuote}${name}${nameQuote}${separator}${valueQuote ?? ""}[REDACTED]${valueQuote ?? ""}`;
+    },
+  );
 }
 
 function isCredentialPlaceholder(value: string): boolean {
