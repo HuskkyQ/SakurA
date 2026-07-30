@@ -10,6 +10,7 @@ import { renderRequirements } from "../requirements/render.js";
 import { registerRequirementsTool } from "../requirements/tool.js";
 import { TaskCoordinator } from "./coordinator.js";
 import { decideToolCall } from "./policy.js";
+import { sanitizeText } from "./task-store.js";
 
 const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|FEATURE|NFR)-\d+))+)/u;
 const PATH_TOOLS = new Set(["read", "edit", "write", "grep", "find", "ls"]);
@@ -22,6 +23,8 @@ export function createSakuraExtension(
   const workspaceRealPath = realpath(workspacePath).catch(() => undefined);
 
   return (pi) => {
+    const coSubmittedMutationCallIds = new Set<string>();
+
     registerProjectTool(pi, workspacePath);
     registerRequirementsTool(pi, coordinator);
 
@@ -61,7 +64,40 @@ export function createSakuraExtension(
       }
     });
 
+    pi.on("message_end", async (event) => {
+      if (event.message.role !== "assistant") return;
+      coSubmittedMutationCallIds.clear();
+
+      const toolCalls = event.message.content.filter((entry) => entry.type === "toolCall");
+      if (!toolCalls.some((call) => call.name === "submit_requirements")) return;
+      for (const call of toolCalls) {
+        if (call.name === "edit" || call.name === "write" || call.name === "bash") {
+          coSubmittedMutationCallIds.add(call.id);
+        }
+      }
+    });
+
+    pi.on("turn_end", async () => {
+      coSubmittedMutationCallIds.clear();
+    });
+
     pi.on("tool_call", async (event) => {
+      try {
+        await coordinator.refresh();
+      } catch {
+        return {
+          block: true,
+          reason: "Unable to refresh Sakura workflow state; tool execution is blocked",
+        };
+      }
+
+      if (coSubmittedMutationCallIds.delete(event.toolCallId)) {
+        return {
+          block: true,
+          reason: "Mutations cannot run in the same response as a requirements submission",
+        };
+      }
+
       const input = isRecord(event?.input) ? event.input : {};
       // This guards direct model tool misuse, not filesystem TOCTOU races or a system sandbox.
       if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspacePath, workspaceRealPath, input)) {
@@ -73,13 +109,27 @@ export function createSakuraExtension(
     });
 
     pi.on("tool_result", async (event) => {
+      let content = event.content?.map((entry) =>
+        entry.type === "text" ? { ...entry, text: sanitizeText(entry.text) } : entry
+      );
       if ((event.toolName === "edit" || event.toolName === "write") && !event.isError && isRecord(event.input)) {
         const path = event.input.path;
         if (typeof path === "string") {
           const relativePath = await workspaceRelativePath(workspacePath, workspaceRealPath, path);
-          if (relativePath) await coordinator.recordChangedFile(relativePath);
+          if (relativePath) {
+            try {
+              await coordinator.recordChangedFile(relativePath);
+            } catch {
+              content = [{
+                type: "text",
+                text: "Sakura could not record the changed file; further mutations are blocked.",
+              }];
+              return { content, isError: true };
+            }
+          }
         }
       }
+      return content ? { content } : undefined;
     });
   };
 }

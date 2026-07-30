@@ -46,7 +46,9 @@ function isSafeShellCommand(command: string): boolean {
     const tokens = segment.trim().split(/\s+/u).filter(Boolean);
     return tokens.every((token) => {
       const basename = token.replace(/\\/gu, "/").split("/").at(-1)?.toLowerCase();
-      return basename !== "git" && basename !== "git.exe";
+      return basename !== "git"
+        && basename !== "git.exe"
+        && !/^git-[a-z0-9][a-z0-9-]*(?:\.exe)?$/u.test(basename ?? "");
     });
   });
 }

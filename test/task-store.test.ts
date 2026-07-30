@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { hashRequirements, TaskStore } from "../src/workflow/task-store.js";
+import { hashRequirements, TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
 import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
 
 function intakeState(workspace: string): TaskState {
@@ -43,7 +43,7 @@ test("saves and reloads a version-1 intake state without secrets", async () => {
     const store = new TaskStore(root);
 
     assert.equal(await store.load(workspace), undefined);
-    await store.save(state);
+    await store.save(state, undefined);
 
     const stored = await readFile(store.pathFor(workspace), "utf8");
     assert.match(stored, /"stage": "intake"/);
@@ -55,17 +55,23 @@ test("saves and reloads a version-1 intake state without secrets", async () => {
   }
 });
 
-test("concurrent saves use independent temporary files", async () => {
+test("serializes concurrent compare-and-swap writes so only one stale snapshot wins", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-task-store-"));
   const workspace = join(root, "workspace");
   const store = new TaskStore(root);
+  const initial = intakeState(workspace);
 
   try {
-    await Promise.all([
-      store.save({ ...intakeState(workspace), updatedAt: "2026-07-31T00:00:01.000Z" }),
-      store.save({ ...intakeState(workspace), updatedAt: "2026-07-31T00:00:02.000Z" }),
+    await store.save(initial, undefined);
+    const writes = await Promise.allSettled([
+      store.save({ ...initial, updatedAt: "2026-07-31T00:00:01.000Z" }, initial),
+      store.save({ ...initial, updatedAt: "2026-07-31T00:00:02.000Z" }, initial),
     ]);
 
+    assert.equal(writes.filter((result) => result.status === "fulfilled").length, 1);
+    const rejected = writes.find((result) => result.status === "rejected");
+    assert.ok(rejected?.status === "rejected");
+    assert.ok(rejected.reason instanceof TaskStateConflictError);
     const state = await store.load(workspace);
     assert.ok(state);
     assert.ok(["2026-07-31T00:00:01.000Z", "2026-07-31T00:00:02.000Z"].includes(state.updatedAt));
@@ -180,7 +186,7 @@ test("does not retain undeclared task-state fields when saving", async () => {
   const state = { ...intakeState(workspace), leakedCredential: "API_KEY=secret-value-123" };
 
   try {
-    await store.save(state);
+    await store.save(state, undefined);
     const persisted = await readFile(store.pathFor(workspace), "utf8");
     assert.doesNotMatch(persisted, /leakedCredential|secret-value-123/);
     assert.deepEqual(await store.load(workspace), intakeState(workspace));
@@ -238,7 +244,7 @@ test("sanitizes blocked reasons and recomputes requirement hashes before saving"
   };
 
   try {
-    await store.save(state);
+    await store.save(state, undefined);
     const persisted = await readFile(store.pathFor(workspace), "utf8");
     const restored = await store.load(workspace);
 

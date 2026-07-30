@@ -151,6 +151,7 @@ test("registers and executes structured requirement intake", async () => {
   try {
     registerRequirementsTool(pi as never, coordinator);
     assert.equal(registered?.name, "submit_requirements");
+    assert.equal(registered?.executionMode, "sequential");
     assert.equal(
       registered?.description,
       "Submit the complete current requirement list before editing. Resubmitting creates a new revision and invalidates confirmation.",

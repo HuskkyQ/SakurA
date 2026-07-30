@@ -1,9 +1,39 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import type { RequirementDraft, RequirementItem, RequirementQuestion, TaskState } from "./types.js";
+
+interface LockOptions {
+  realpath: boolean;
+  stale: number;
+  update: number;
+  retries: {
+    retries: number;
+    factor: number;
+    minTimeout: number;
+    maxTimeout: number;
+    randomize: boolean;
+  };
+}
+
+interface ProperLockfile {
+  lock(path: string, options: LockOptions): Promise<() => Promise<void>>;
+}
+
+const require = createRequire(import.meta.url);
+const properLockfile = require("proper-lockfile") as ProperLockfile;
+
+export class TaskStateConflictError extends Error {
+  readonly code = "TASK_STATE_CONFLICT";
+
+  constructor() {
+    super("Task state changed since it was loaded");
+    this.name = "TaskStateConflictError";
+  }
+}
 
 export class TaskStore {
   readonly root: string;
@@ -41,24 +71,52 @@ export class TaskStore {
     return state;
   }
 
-  async save(state: TaskState): Promise<void> {
+  async save(state: TaskState, expectedState: TaskState | undefined): Promise<void> {
     const filePath = this.pathFor(state.workspace);
     await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
     await chmod(this.root, 0o700).catch(() => undefined);
 
-    const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
     const sanitizedState = sanitizeTaskState(state);
     if (!isTaskState(sanitizedState)) {
       throw new Error("Invalid task state");
     }
+    const release = await properLockfile.lock(filePath, {
+      realpath: false,
+      stale: 10_000,
+      update: 2_000,
+      retries: {
+        retries: 20,
+        factor: 1.2,
+        minTimeout: 5,
+        maxTimeout: 50,
+        randomize: true,
+      },
+    });
+
     try {
-      await writeFile(temporaryPath, `${JSON.stringify(sanitizedState, null, 2)}\n`, { mode: 0o600 });
-      await rename(temporaryPath, filePath);
-      await chmod(filePath, 0o600).catch(() => undefined);
+      const currentState = await this.load(state.workspace);
+      if (taskStateToken(currentState) !== taskStateToken(expectedState)) {
+        throw new TaskStateConflictError();
+      }
+
+      const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporaryPath, `${JSON.stringify(sanitizedState, null, 2)}\n`, { mode: 0o600 });
+        await rename(temporaryPath, filePath);
+        await chmod(filePath, 0o600).catch(() => undefined);
+      } finally {
+        await unlink(temporaryPath).catch(() => undefined);
+      }
     } finally {
-      await unlink(temporaryPath).catch(() => undefined);
+      await release();
     }
   }
+}
+
+function taskStateToken(state: TaskState | undefined): string {
+  if (!state) return "missing";
+  const sanitized = sanitizeTaskState(state);
+  return createHash("sha256").update(JSON.stringify(sanitized)).digest("hex");
 }
 
 export function sanitizeRequirementDraft(draft: RequirementDraft): RequirementDraft {
@@ -308,7 +366,7 @@ function assertStringArray(value: unknown, path: string, issues: string[], minIt
   value.forEach((entry, index) => assertNonEmptyString(entry, `${path}[${index}]`, issues));
 }
 
-function sanitizeText(value: string): string {
+export function sanitizeText(value: string): string {
   return value
     .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
     .replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password)\s*([:=])\s*([^\s,;]+)/gi,

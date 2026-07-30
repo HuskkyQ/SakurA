@@ -31,6 +31,7 @@ export function registerRequirementsTool(pi: ExtensionAPI, coordinator: TaskCoor
     label: "Submit Requirements",
     description: "Submit the complete current requirement list before editing. Resubmitting creates a new revision and invalidates confirmation.",
     parameters: requirementParameters,
+    executionMode: "sequential",
     async execute(_toolCallId, params) {
       await coordinator.submitRequirements(params);
       const snapshot = coordinator.snapshot;

@@ -1,29 +1,30 @@
 import { resolve } from "node:path";
 
-import { assertValidRequirementDraft, hashRequirements, sanitizeRequirementDraft, TaskStore } from "./task-store.js";
+import {
+  assertValidRequirementDraft,
+  hashRequirements,
+  sanitizeRequirementDraft,
+  TaskStateConflictError,
+  TaskStore,
+} from "./task-store.js";
 import type { RequirementDraft, TaskState } from "./types.js";
 
 export class TaskCoordinator {
   private constructor(
     private state: TaskState,
     private readonly store: TaskStore,
+    private persistedState: TaskState | undefined,
   ) {}
 
   private mutationQueue: Promise<void> = Promise.resolve();
+  private localBlockReason: string | undefined;
 
   static async load(workspace: string, store = new TaskStore()): Promise<TaskCoordinator> {
     const resolvedWorkspace = resolve(workspace);
-    const state = await store.load(resolvedWorkspace) ?? {
-      version: 1,
-      workspace: resolvedWorkspace,
-      stage: "intake",
-      requirementRevision: 0,
-      confirmedRequirementIds: [],
-      changedFiles: [],
-      updatedAt: new Date().toISOString(),
-    };
+    const persistedState = await store.load(resolvedWorkspace);
+    const state = persistedState ?? createInitialState(resolvedWorkspace);
 
-    return new TaskCoordinator(state, store);
+    return new TaskCoordinator(state, store, persistedState);
   }
 
   get snapshot(): TaskState {
@@ -32,6 +33,12 @@ export class TaskCoordinator {
 
   canMutate(): boolean {
     return this.state.stage === "implementing";
+  }
+
+  async refresh(): Promise<void> {
+    await this.enqueue(async () => {
+      await this.reload();
+    });
   }
 
   async submitRequirements(draft: RequirementDraft): Promise<void> {
@@ -48,8 +55,7 @@ export class TaskCoordinator {
         updatedAt: new Date().toISOString(),
       };
       delete nextState.blockedReason;
-      await this.store.save(nextState);
-      this.state = nextState;
+      await this.persist(nextState);
     });
   }
 
@@ -82,8 +88,7 @@ export class TaskCoordinator {
         confirmedRequirementIds: confirmedIds,
         updatedAt: new Date().toISOString(),
       };
-      await this.store.save(nextState);
-      this.state = nextState;
+      await this.persist(nextState);
 
       return { confirmedIds, completed };
     });
@@ -96,9 +101,43 @@ export class TaskCoordinator {
         changedFiles: [...new Set([...this.state.changedFiles, path])].sort(),
         updatedAt: new Date().toISOString(),
       };
-      await this.store.save(nextState);
-      this.state = nextState;
+      try {
+        await this.persist(nextState);
+      } catch (error) {
+        this.localBlockReason = "Changed-file tracking failed; further mutations are blocked";
+        this.state = this.applyLocalBlock(this.state);
+        throw error;
+      }
     });
+  }
+
+  private async persist(nextState: TaskState): Promise<void> {
+    try {
+      await this.store.save(nextState, this.persistedState);
+    } catch (error) {
+      if (error instanceof TaskStateConflictError) {
+        await this.reload();
+      }
+      throw error;
+    }
+    this.persistedState = nextState;
+    this.state = this.applyLocalBlock(nextState);
+  }
+
+  private async reload(): Promise<void> {
+    const persistedState = await this.store.load(this.state.workspace);
+    this.persistedState = persistedState;
+    this.state = this.applyLocalBlock(persistedState ?? createInitialState(this.state.workspace));
+  }
+
+  private applyLocalBlock(state: TaskState): TaskState {
+    if (!this.localBlockReason || state.stage !== "implementing") return state;
+    return {
+      ...state,
+      stage: "blocked",
+      blockedReason: this.localBlockReason,
+      updatedAt: new Date().toISOString(),
+    };
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -106,4 +145,16 @@ export class TaskCoordinator {
     this.mutationQueue = result.then(() => undefined, () => undefined);
     return result;
   }
+}
+
+function createInitialState(workspace: string): TaskState {
+  return {
+    version: 1,
+    workspace,
+    stage: "intake",
+    requirementRevision: 0,
+    confirmedRequirementIds: [],
+    changedFiles: [],
+    updatedAt: new Date().toISOString(),
+  };
 }

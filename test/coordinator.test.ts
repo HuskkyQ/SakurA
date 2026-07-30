@@ -4,18 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { decideToolCall } from "../src/workflow/policy.js";
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import { TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft } from "../src/workflow/types.js";
+import { TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
+import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
 
 class FailingTaskStore extends TaskStore {
   failSaves = false;
 
-  override async save(state: import("../src/workflow/types.js").TaskState): Promise<void> {
+  override async save(state: TaskState, expectedState: TaskState | undefined): Promise<void> {
     if (this.failSaves) {
       throw new Error("storage unavailable");
     }
-    await super.save(state);
+    await super.save(state, expectedState);
   }
 }
 
@@ -178,6 +179,87 @@ test("resubmitting requirements clears confirmations and starts revision two", a
     assert.deepEqual(coordinator.snapshot.confirmedRequirementIds, []);
     assert.equal(coordinator.snapshot.requirementRevision, 2);
     assert.equal(coordinator.canMutate(), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refreshes revision two instead of letting a stale revision-one confirmation overwrite it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-cas-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const coordinatorA = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+
+  try {
+    await coordinatorA.submitRequirements(completeDraft);
+    const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    await coordinatorB.submitRequirements({ ...completeDraft, summary: "Revision two." });
+
+    await assert.rejects(coordinatorA.confirm("确认全部"), TaskStateConflictError);
+    assert.equal(coordinatorA.snapshot.requirementRevision, 2);
+    assert.equal(coordinatorA.snapshot.requirements?.summary, "Revision two.");
+    assert.equal(coordinatorA.snapshot.stage, "awaiting_requirements_confirmation");
+
+    const disk = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(disk.snapshot.requirementRevision, 2);
+    assert.equal(disk.snapshot.stage, "awaiting_requirements_confirmation");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("allows only one of two initial coordinators to submit and refreshes the loser", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-initial-cas-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const coordinatorA = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+
+  try {
+    const submissions = await Promise.allSettled([
+      coordinatorA.submitRequirements({ ...completeDraft, summary: "Coordinator A." }),
+      coordinatorB.submitRequirements({ ...completeDraft, summary: "Coordinator B." }),
+    ]);
+
+    assert.equal(submissions.filter((result) => result.status === "fulfilled").length, 1);
+    const rejected = submissions.find((result) => result.status === "rejected");
+    assert.ok(rejected?.status === "rejected");
+    assert.ok(rejected.reason instanceof TaskStateConflictError);
+    assert.deepEqual(coordinatorA.snapshot, coordinatorB.snapshot);
+    assert.equal(coordinatorA.snapshot.requirementRevision, 1);
+    assert.equal(coordinatorA.snapshot.stage, "awaiting_requirements_confirmation");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("fails closed in memory when recording a changed file cannot be persisted", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-record-failure-"));
+  const workspace = join(root, "workspace");
+  const store = new FailingTaskStore(join(root, "tasks"));
+  const coordinator = await TaskCoordinator.load(workspace, store);
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    store.failSaves = true;
+
+    await assert.rejects(coordinator.recordChangedFile("src/a.ts"), /storage unavailable/);
+    assert.equal(coordinator.snapshot.stage, "blocked");
+    assert.match(coordinator.snapshot.blockedReason ?? "", /record|change/i);
+    assert.doesNotMatch(coordinator.snapshot.blockedReason ?? "", /storage unavailable/i);
+    assert.equal(coordinator.canMutate(), false);
+    store.failSaves = false;
+    await coordinator.refresh();
+    assert.equal(coordinator.snapshot.stage, "blocked");
+    assert.equal(coordinator.canMutate(), false);
+    for (const tool of [
+      ["edit", {}],
+      ["write", {}],
+      ["bash", { command: "pnpm test" }],
+    ] as const) {
+      assert.equal(decideToolCall(coordinator.snapshot.stage, tool[0], tool[1]).allowed, false);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

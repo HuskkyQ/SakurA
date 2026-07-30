@@ -32,7 +32,21 @@ test("confirmed requirements permit normal mutation tools", () => {
 });
 
 test("all Git and ambiguous shell syntax are blocked after confirmation", () => {
-  for (const command of ["git status --short", "git.exe commit", "C:/Git/bin/git.exe push", "pnpm test&git commit", "g''it commit", "git fsck --lost-found", "git -c core.fsmonitor=x status", "echo $HOME", "pnpm test > output", "pnpm *"]) {
+  for (const command of [
+    "git status --short",
+    "git.exe commit",
+    "C:/Git/bin/git.exe push",
+    "git-commit -am bypass",
+    "/usr/lib/git-core/git-add src/a.ts",
+    "C:/Git/bin/git-checkout.exe main",
+    "pnpm test&git commit",
+    "g''it commit",
+    "git fsck --lost-found",
+    "git -c core.fsmonitor=x status",
+    "echo $HOME",
+    "pnpm test > output",
+    "pnpm *",
+  ]) {
     assert.equal(decideToolCall("implementing", "bash", { command }).allowed, false, command);
   }
   assert.equal(decideToolCall("implementing", "bash", { command: "pnpm check && pnpm build" }).allowed, true);
@@ -128,6 +142,261 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
   }
 });
 
+test("extension blocks every mutation from a response that also resubmits requirements", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-batch-"));
+  const harness = createExtensionHarness(workspace);
+
+  try {
+    const messageEnd = harness.handlers.get("message_end") as ((event: {
+      message: { role: string; content: Array<{ type: string; id: string; name: string; arguments: Record<string, unknown> }> };
+    }) => Promise<void>);
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean; reason?: string } | undefined>);
+
+    for (const calls of [
+      [
+        { type: "toolCall", id: "submit-first", name: "submit_requirements", arguments: {} },
+        { type: "toolCall", id: "edit-second", name: "edit", arguments: { path: "src/a.ts" } },
+      ],
+      [
+        { type: "toolCall", id: "write-first", name: "write", arguments: { path: "src/b.ts" } },
+        { type: "toolCall", id: "submit-second", name: "submit_requirements", arguments: {} },
+        { type: "toolCall", id: "bash-third", name: "bash", arguments: { command: "pnpm test" } },
+      ],
+    ]) {
+      await messageEnd({ message: { role: "assistant", content: calls } });
+      for (const call of calls.filter((call) => ["edit", "write", "bash"].includes(call.name))) {
+        const blocked = await toolCall({
+          toolCallId: call.id,
+          toolName: call.name,
+          input: call.arguments,
+        });
+        assert.equal(blocked?.block, true, call.id);
+        assert.match(blocked?.reason ?? "", /same response|requirements/i);
+      }
+    }
+
+    await messageEnd({
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "interleaved-edit", name: "edit", arguments: { path: "src/e.ts" } },
+          { type: "toolCall", id: "interleaved-bash", name: "bash", arguments: { command: "pnpm test" } },
+          { type: "toolCall", id: "interleaved-submit", name: "submit_requirements", arguments: {} },
+        ],
+      },
+    });
+    assert.equal((await toolCall({
+      toolCallId: "interleaved-edit",
+      toolName: "edit",
+      input: { path: "src/e.ts" },
+    }))?.block, true);
+    await messageEnd({ message: { role: "toolResult", content: [] } });
+    assert.equal((await toolCall({
+      toolCallId: "interleaved-bash",
+      toolName: "bash",
+      input: { command: "pnpm test" },
+    }))?.block, true);
+
+    await messageEnd({
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "ordinary-edit", name: "edit", arguments: { path: "src/c.ts" } }],
+      },
+    });
+    assert.equal(await toolCall({
+      toolCallId: "ordinary-edit",
+      toolName: "edit",
+      input: { path: "src/c.ts" },
+    }), undefined);
+
+    await messageEnd({
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "cancelled-write", name: "write", arguments: { path: "src/d.ts" } },
+          { type: "toolCall", id: "cancelled-submit", name: "submit_requirements", arguments: {} },
+        ],
+      },
+    });
+    const turnEnd = harness.handlers.get("turn_end") as (() => Promise<void>);
+    await turnEnd();
+    assert.equal(await toolCall({
+      toolCallId: "cancelled-write",
+      toolName: "write",
+      input: { path: "src/d.ts" },
+    }), undefined);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("extension redacts text in every tool result while preserving images and safe prose", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-redaction-"));
+  const harness = createExtensionHarness(workspace);
+  const image = { type: "image" as const, data: "image-data", mimeType: "image/png" };
+
+  try {
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolName: string;
+      toolCallId: string;
+      isError: boolean;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string } | typeof image>;
+      details: unknown;
+    }) => Promise<{ content?: Array<{ type: "text"; text: string } | typeof image>; details?: unknown } | undefined>);
+    const details = { raw: "API_KEY=details-secret-12345" };
+    const result = await toolResult({
+      toolName: "custom_reader",
+      toolCallId: "redact-1",
+      isError: false,
+      input: {},
+      content: [
+        {
+          type: "text",
+          text: [
+            "API_KEY=env-secret-12345",
+            "export ACCESS_TOKEN=bash-secret-12345",
+            "Authorization: Bearer bearer-secret-12345",
+            "ghp_12345678901234567890",
+            "API_KEY=demo",
+            "token: string",
+            "普通中文保留",
+          ].join("\n"),
+        },
+        image,
+      ],
+      details,
+    });
+
+    assert.ok(result?.content);
+    const text = result.content[0];
+    assert.equal(text?.type, "text");
+    const redacted = text?.type === "text" ? text.text : "";
+    for (const secret of ["env-secret-12345", "bash-secret-12345", "bearer-secret-12345", "ghp_12345678901234567890"]) {
+      assert.doesNotMatch(redacted, new RegExp(secret));
+    }
+    assert.match(redacted, /API_KEY=demo/);
+    assert.match(redacted, /token: string/);
+    assert.match(redacted, /普通中文保留/);
+    assert.equal(result.content[1], image);
+    assert.equal(result.details, undefined);
+    assert.equal(details.raw, "API_KEY=details-secret-12345");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("extension refreshes persisted workflow state before every tool policy decision", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-refresh-"));
+  const snapshot = { stage: "implementing" };
+  let refreshes = 0;
+  const harness = createExtensionHarnessWithCoordinator(workspace, {
+    snapshot,
+    refresh: async () => {
+      refreshes += 1;
+      snapshot.stage = "awaiting_requirements_confirmation";
+    },
+  });
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean; reason?: string } | undefined>);
+    const result = await toolCall({
+      toolCallId: "stale-bash",
+      toolName: "bash",
+      input: { command: "pnpm test" },
+    });
+
+    assert.equal(refreshes, 1);
+    assert.equal(result?.block, true);
+    assert.match(result?.reason ?? "", /confirmed/i);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("extension blocks tools when refreshing workflow state fails", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-refresh-failure-"));
+  const harness = createExtensionHarnessWithCoordinator(workspace, {
+    refresh: async () => {
+      throw new Error("API_KEY=refresh-secret-12345");
+    },
+  });
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean; reason?: string } | undefined>);
+    const result = await toolCall({
+      toolCallId: "refresh-failure",
+      toolName: "read",
+      input: { path: "src/a.ts" },
+    });
+
+    assert.equal(result?.block, true);
+    assert.match(result?.reason ?? "", /workflow state/i);
+    assert.doesNotMatch(result?.reason ?? "", /refresh-secret/i);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("extension reports changed-file recording failure and blocks later mutations", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-record-failure-"));
+  const snapshot = { stage: "implementing" };
+  const harness = createExtensionHarnessWithCoordinator(workspace, {
+    snapshot,
+    recordChangedFile: async () => {
+      snapshot.stage = "blocked";
+      throw new Error("API_KEY=storage-secret-12345");
+    },
+  });
+
+  try {
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolName: string;
+      toolCallId: string;
+      isError: boolean;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+    }) => Promise<{ content?: Array<{ type: "text"; text: string }>; isError?: boolean } | undefined>);
+    const recordResult = await toolResult({
+      toolName: "write",
+      toolCallId: "write-result",
+      isError: false,
+      input: { path: "src/a.ts" },
+      content: [{ type: "text", text: "Wrote src/a.ts" }],
+    });
+    assert.equal(recordResult?.isError, true);
+    assert.match(recordResult?.content?.[0]?.text ?? "", /record|blocked/i);
+    assert.doesNotMatch(recordResult?.content?.[0]?.text ?? "", /storage-secret/i);
+
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    for (const [toolCallId, toolName, input] of [
+      ["later-edit", "edit", { path: "src/b.ts" }],
+      ["later-write", "write", { path: "src/c.ts" }],
+      ["later-bash", "bash", { command: "pnpm test" }],
+    ] as const) {
+      assert.equal((await toolCall({ toolCallId, toolName, input }))?.block, true);
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("extension-originated confirmation is handled without changing workflow state", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-origin-"));
   let confirmations = 0;
@@ -212,7 +481,12 @@ function createExtensionHarness(workspace: string): {
 
 function createExtensionHarnessWithCoordinator(
   workspace: string,
-  coordinatorOverrides: { confirm?: () => Promise<{ confirmedIds: string[]; completed: boolean }>; recordChangedFile?: (path: string) => Promise<void> },
+  coordinatorOverrides: {
+    confirm?: () => Promise<{ confirmedIds: string[]; completed: boolean }>;
+    recordChangedFile?: (path: string) => Promise<void>;
+    refresh?: () => Promise<void>;
+    snapshot?: { stage: string };
+  },
 ): { handlers: Map<string, unknown>; tools: string[]; commands: string[] } {
   const handlers = new Map<string, unknown>();
   const tools: string[] = [];
@@ -226,6 +500,7 @@ function createExtensionHarnessWithCoordinator(
   } as unknown as ExtensionAPI;
   createSakuraExtension(workspace, {
     snapshot: { stage: "implementing" },
+    refresh: async () => undefined,
     ...coordinatorOverrides,
   } as never)(pi);
   return { handlers, tools, commands };
