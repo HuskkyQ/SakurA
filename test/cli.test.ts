@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { main } from "../src/main.js";
+
+function captureIo() {
+  let stdout = "";
+  let stderr = "";
+
+  return {
+    io: {
+      stdout: { write: (chunk: string) => { stdout += chunk; } },
+      stderr: { write: (chunk: string) => { stderr += chunk; } },
+    },
+    output: () => ({ stdout, stderr }),
+  };
+}
+
+test("prints the version", async () => {
+  const capture = captureIo();
+
+  const exitCode = await main(["--version"], capture.io);
+
+  assert.equal(exitCode, 0);
+  assert.deepEqual(capture.output(), { stdout: "0.1.0\n", stderr: "" });
+});
+
+test("rejects an unknown option", async () => {
+  const capture = captureIo();
+
+  const exitCode = await main(["--unknown"], capture.io);
+
+  assert.equal(exitCode, 2);
+  assert.deepEqual(capture.output(), { stdout: "", stderr: "Unknown option: --unknown\n" });
+});
