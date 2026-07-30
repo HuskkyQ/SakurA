@@ -9,7 +9,7 @@ import { createWriteToolDefinition, type ExtensionAPI, type ToolDefinition } fro
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
 import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
 import { decideToolCall } from "../src/workflow/policy.js";
-import { TaskStore } from "../src/workflow/task-store.js";
+import { sanitizeText, TaskStore } from "../src/workflow/task-store.js";
 import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
 
 class FailingTaskStore extends TaskStore {
@@ -101,6 +101,11 @@ test("dangerous shell commands and every Git write are blocked through chains an
     "pnpm dlx git-checkout main",
     "npm exec -- git-add src/a.ts",
     "xargs -n 1 git-commit",
+    "nice git status",
+    "nice -n 5 -- git status",
+    "nohup -- git-add src/a.ts",
+    "time -p -- git-checkout main",
+    "exec -- git status",
   ]) {
     const decision = decideToolCall("implementing", "bash", { command });
     assert.equal(decision.allowed, false, command);
@@ -120,8 +125,31 @@ test("Git-like ordinary arguments are allowed when they are not executable posit
     "env DOC_NAME=git-commit pnpm test",
     "echo git push --force",
     "printf git clean -fd",
+    "command -v git",
+    "command -V git",
   ]) {
     assert.equal(decideToolCall("implementing", "bash", { command }).allowed, true, command);
+  }
+});
+
+test("secret redaction preserves JSON and leaves demo database credentials unchanged", () => {
+  const bearerJson = "{\"authorization\":\"Bearer bearer-secret-12345\",\"ok\":true}";
+  const sanitizedJson = sanitizeText(bearerJson);
+  assert.equal(sanitizedJson, "{\"authorization\":\"Bearer [REDACTED]\",\"ok\":true}");
+  assert.deepEqual(JSON.parse(sanitizedJson), {
+    authorization: "Bearer [REDACTED]",
+    ok: true,
+  });
+
+  assert.equal(
+    sanitizeText("DATABASE_URL=postgresql://app:database-secret-12345@localhost:5432/app"),
+    "DATABASE_URL=postgresql://app:[REDACTED]@localhost:5432/app",
+  );
+  for (const value of [
+    "DATABASE_URL=postgresql://app:demo@localhost:5432/app",
+    "DATABASE_URL=postgresql://app:<placeholder>@localhost:5432/app",
+  ]) {
+    assert.equal(sanitizeText(value), value);
   }
 });
 

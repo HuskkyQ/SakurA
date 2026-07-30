@@ -377,11 +377,12 @@ export function sanitizeText(value: string): string {
           ? `${nameQuote}${name}${nameQuote}${separator}${valueQuote}[REDACTED]${valueQuote}`
           : match,
     )
-    .replace(/\bbearer\s+([^\s,;]+)/gi,
+    .replace(/\bbearer\s+([^\s,;'"{}]+)/gi,
       (match, candidate: string) => isCredentialValue(candidate) ? "Bearer [REDACTED]" : match)
     .replace(
       /\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
-      "$1[REDACTED]$3",
+      (match, prefix: string, candidate: string, suffix: string) =>
+        isCredentialValue(candidate) ? `${prefix}[REDACTED]${suffix}` : match,
     );
 }
 

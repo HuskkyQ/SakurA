@@ -12,6 +12,10 @@ const AMBIGUOUS_SHELL = /['"\\$`(){}\[\]*?<>]/u;
 const ENV_OPTIONS_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
 const PACKAGE_OPTIONS_WITH_VALUE = new Set(["-p", "--package", "-c", "--call", "-C", "--dir", "--cwd", "--node-options", "--userconfig"]);
 const XARGS_OPTIONS_WITH_VALUE = new Set(["-a", "--arg-file", "-d", "--delimiter", "-E", "--eof", "-I", "--replace", "-L", "--max-lines", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars"]);
+const NICE_OPTIONS_WITH_VALUE = new Set(["-n", "--adjustment"]);
+const TIME_OPTIONS_WITH_VALUE = new Set(["-f", "--format", "-o", "--output"]);
+const EXEC_OPTIONS_WITH_VALUE = new Set(["-a"]);
+const NO_OPTIONS_WITH_VALUE = new Set<string>();
 
 export function decideToolCall(
   stage: WorkflowStage,
@@ -60,7 +64,20 @@ function executesGit(tokens: string[], index: number): boolean {
     return executesGit(tokens, findWrappedCommand(tokens, index + 1, ENV_OPTIONS_WITH_VALUE, true));
   }
   if (command === "command") {
-    return executesGit(tokens, findWrappedCommand(tokens, index + 1, new Set(), false));
+    if (isCommandQuery(tokens, index + 1)) return false;
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, NO_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "nice") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, NICE_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "nohup") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, NO_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "time") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, TIME_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "exec") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, EXEC_OPTIONS_WITH_VALUE, false));
   }
   if (command === "npx" || command === "bunx") {
     return executesGit(tokens, findWrappedCommand(tokens, index + 1, PACKAGE_OPTIONS_WITH_VALUE, false));
@@ -74,6 +91,15 @@ function executesGit(tokens: string[], index: number): boolean {
     if (subcommand === "exec" || subcommand === "dlx") {
       return executesGit(tokens, findWrappedCommand(tokens, subcommandIndex + 1, PACKAGE_OPTIONS_WITH_VALUE, false));
     }
+  }
+  return false;
+}
+
+function isCommandQuery(tokens: string[], start: number): boolean {
+  for (let index = start; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (token === "--" || !token.startsWith("-")) return false;
+    if (/^-[pVv]*[Vv][pVv]*$/u.test(token)) return true;
   }
   return false;
 }
