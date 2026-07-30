@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createWriteToolDefinition, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
 import { decideToolCall } from "../src/workflow/policy.js";
@@ -31,10 +31,11 @@ test("confirmed requirements permit normal mutation tools", () => {
   assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }).allowed, true);
 });
 
-test("explicitly read-only Git commands remain available after confirmation", () => {
-  for (const command of ["git status --short", "git diff --cached", "git log -1", "git show HEAD", "git rev-parse --show-toplevel"]) {
-    assert.equal(decideToolCall("implementing", "bash", { command }).allowed, true, command);
+test("all Git and ambiguous shell syntax are blocked after confirmation", () => {
+  for (const command of ["git status --short", "g''it commit", "git fsck --lost-found", "git -c core.fsmonitor=x status", "echo $HOME", "pnpm test > output", "pnpm *"]) {
+    assert.equal(decideToolCall("implementing", "bash", { command }).allowed, false, command);
   }
+  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm check && pnpm build" }).allowed, true);
 });
 
 test("dangerous shell commands and every Git write are blocked through chains and prefixes", () => {
@@ -177,6 +178,27 @@ test("workspace aliases permit absolute internal paths and record normalized cha
   } finally {
     await rm(alias, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("Pi path normalization is guarded and internal paths are rewritten before real write execution", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-pi-workspace-"));
+  const outside = await mkdtemp(join(tmpdir(), "sakura-policy-pi-outside-"));
+  const harness = createExtensionHarness(workspace);
+  const toolCall = harness.handlers.get("tool_call") as ((event: { toolName: string; input: Record<string, unknown> }) => Promise<{ block?: boolean } | undefined>);
+  const write = createWriteToolDefinition(workspace);
+  try {
+    for (const path of [`@${join(outside, "at.ts")}`, "~/outside.ts", `file://${join(outside, "url.ts")}`, `@${join(outside, "unicode\u00a0space.ts")}`]) {
+      assert.equal((await toolCall({ toolName: "write", input: { path, content: "outside" } }))?.block, true, path);
+    }
+    const event = { toolName: "write", input: { path: `@${join(workspace, "internal.ts")}`, content: "inside" } };
+    assert.equal(await toolCall(event), undefined);
+    assert.equal(event.input.path, join(await realpath(workspace), "internal.ts"));
+    await write.execute("test", event.input as { path: string; content: string }, undefined, undefined, undefined as never);
+    assert.equal(await readFile(join(workspace, "internal.ts"), "utf8"), "inside");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
   }
 });
 

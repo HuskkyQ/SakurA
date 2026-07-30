@@ -1,5 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
@@ -17,7 +19,7 @@ export function createSakuraExtension(
   coordinator: TaskCoordinator,
 ): ExtensionFactory {
   const workspacePath = resolve(workspace);
-  const workspaceRealPath = realpath(workspacePath);
+  const workspaceRealPath = realpath(workspacePath).catch(() => undefined);
 
   return (pi) => {
     registerProjectTool(pi, workspacePath);
@@ -61,6 +63,7 @@ export function createSakuraExtension(
 
     pi.on("tool_call", async (event) => {
       const input = isRecord(event?.input) ? event.input : {};
+      // This guards direct model tool misuse, not filesystem TOCTOU races or a system sandbox.
       if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspacePath, workspaceRealPath, input)) {
         return { block: true, reason: "File paths must remain within the Sakura workspace" };
       }
@@ -91,16 +94,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 async function hasWorkspacePaths(
   workspacePath: string,
-  workspaceRealPath: Promise<string>,
+  workspaceRealPath: Promise<string | undefined>,
   input: Record<string, unknown>,
 ): Promise<boolean> {
-  const paths = [input.path, input.cwd].filter((value): value is string => typeof value === "string");
-  return Promise.all(paths.map((path) => isWorkspacePath(workspacePath, workspaceRealPath, path)))
-    .then((checks) => checks.every(Boolean));
-}
-
-async function isWorkspacePath(workspacePath: string, workspaceRealPath: Promise<string>, path: string): Promise<boolean> {
-  return (await resolveWorkspaceTarget(workspacePath, workspaceRealPath, path)) !== undefined;
+  for (const key of ["path", "cwd"] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string") return false;
+    const target = await resolveWorkspaceTarget(workspacePath, workspaceRealPath, value);
+    if (!target) return false;
+    input[key] = target;
+  }
+  return true;
 }
 
 async function nearestExistingAncestor(path: string): Promise<string | undefined> {
@@ -123,7 +128,7 @@ export function isWithinWorkspace(root: string, path: string): boolean {
   return pathRelative === "" || (!isAbsolute(pathRelative) && pathRelative !== ".." && !pathRelative.startsWith(`..${sep}`));
 }
 
-async function workspaceRelativePath(workspacePath: string, workspaceRealPath: Promise<string>, path: string): Promise<string | undefined> {
+async function workspaceRelativePath(workspacePath: string, workspaceRealPath: Promise<string | undefined>, path: string): Promise<string | undefined> {
   const target = await resolveWorkspaceTarget(workspacePath, workspaceRealPath, path);
   const root = await workspaceRealPath.catch(() => undefined);
   return target && root ? relative(root, target) || "." : undefined;
@@ -131,10 +136,11 @@ async function workspaceRelativePath(workspacePath: string, workspaceRealPath: P
 
 async function resolveWorkspaceTarget(
   workspacePath: string,
-  workspaceRealPath: Promise<string>,
+  workspaceRealPath: Promise<string | undefined>,
   path: string,
 ): Promise<string | undefined> {
-  const candidate = resolve(workspacePath, path);
+  const candidate = resolvePiToolPath(path, workspacePath);
+  if (!candidate) return undefined;
   const existingAncestor = await nearestExistingAncestor(candidate);
   if (!existingAncestor) return undefined;
 
@@ -143,4 +149,15 @@ async function resolveWorkspaceTarget(
   const realAncestor = await realpath(existingAncestor).catch(() => undefined);
   if (!realAncestor || !isWithinWorkspace(root, realAncestor)) return undefined;
   return resolve(realAncestor, relative(existingAncestor, candidate));
+}
+
+export function resolvePiToolPath(input: string, cwd: string): string | undefined {
+  let path = input.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, " ");
+  if (path.startsWith("@")) path = path.slice(1);
+  if (path === "~") path = homedir();
+  else if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\"))) path = resolve(homedir(), path.slice(2));
+  if (/^file:\/\//u.test(path)) {
+    try { path = fileURLToPath(path); } catch { return undefined; }
+  }
+  return isAbsolute(path) ? resolve(path) : resolve(cwd, path);
 }
