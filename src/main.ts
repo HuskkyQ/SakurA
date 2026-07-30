@@ -6,7 +6,7 @@ export interface CliIo {
 }
 
 export async function main(args: string[], io: CliIo = process): Promise<number> {
-  if (args[0] === "--version") {
+  if (args.length === 1 && args[0] === "--version") {
     io.stdout.write(`${VERSION}\n`);
     return 0;
   }

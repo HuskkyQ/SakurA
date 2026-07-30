@@ -25,6 +25,15 @@ test("prints the version", async () => {
   assert.deepEqual(capture.output(), { stdout: "0.1.0\n", stderr: "" });
 });
 
+test("rejects extra arguments after the version option", async () => {
+  const capture = captureIo();
+
+  const exitCode = await main(["--version", "--unknown"], capture.io);
+
+  assert.equal(exitCode, 2);
+  assert.deepEqual(capture.output(), { stdout: "", stderr: "Unknown option: --version\n" });
+});
+
 test("rejects an unknown option", async () => {
   const capture = captureIo();
 
