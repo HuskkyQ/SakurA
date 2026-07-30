@@ -67,6 +67,26 @@ test("marks a nested scan as truncated at the active tree prefix", async () => {
   }
 });
 
+test("does not mark an exact entry-limit fit as truncated", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-project-exact-limit-"));
+  await writeFile(join(root, "a.txt"), "");
+  await writeFile(join(root, "b.txt"), "");
+
+  try {
+    const result = await scanProject(root, { maxEntries: 2 });
+
+    assert.equal(result.tree, [
+      `${root.split("/").at(-1)!}/`,
+      "├── a.txt",
+      "└── b.txt",
+    ].join("\n"));
+    assert.equal(result.entryCount, 2);
+    assert.equal(result.truncated, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("stops at the configured depth and does not follow symlink directories", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-project-depth-"));
   await mkdir(join(root, "one", "two", "three", "four", "five"), { recursive: true });

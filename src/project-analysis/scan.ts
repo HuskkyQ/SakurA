@@ -71,11 +71,6 @@ export async function scanProject(workspace: string, options: ProjectScanOptions
       entryCount += 1;
 
       if (!isDirectory && manifestNames.has(entry.name)) manifests.push(relativePath);
-      if (entryCount >= maxEntries) {
-        truncated = true;
-        lines.push(`${prefix}… # 已达到 ${maxEntries} 项限制`);
-        return;
-      }
       if (isDirectory && depth < maxDepth) {
         await visit(entryPath, depth + 1, `${prefix}${index === entries.length - 1 ? "    " : "│   "}`);
         if (truncated) return;
