@@ -24,6 +24,7 @@ export function createSakuraExtension(
 
   return (pi) => {
     const coSubmittedMutationCallIds = new Set<string>();
+    const inFlightMutationPaths = new Map<string, string>();
 
     registerProjectTool(pi, workspacePath);
     registerRequirementsTool(pi, coordinator);
@@ -79,6 +80,7 @@ export function createSakuraExtension(
 
     pi.on("turn_end", async () => {
       coSubmittedMutationCallIds.clear();
+      inFlightMutationPaths.clear();
     });
 
     pi.on("tool_call", async (event) => {
@@ -98,34 +100,54 @@ export function createSakuraExtension(
         };
       }
 
-      const input = isRecord(event?.input) ? event.input : {};
+      const input: Record<string, unknown> = isRecord(event?.input) ? event.input : {};
       // This guards direct model tool misuse, not filesystem TOCTOU races or a system sandbox.
       if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspacePath, workspaceRealPath, input)) {
         return { block: true, reason: "File paths must remain within the Sakura workspace" };
       }
 
       const decision = decideToolCall(coordinator.snapshot.stage, event.toolName, input);
-      return decision.allowed ? undefined : { block: true, reason: decision.reason ?? "Blocked by Sakura policy" };
+      if (!decision.allowed) {
+        return { block: true, reason: decision.reason ?? "Blocked by Sakura policy" };
+      }
+
+      if (event.toolName === "edit" || event.toolName === "write") {
+        const path = input.path;
+        const relativePath = typeof path === "string"
+          ? await workspaceRelativePath(workspacePath, workspaceRealPath, path)
+          : undefined;
+        if (!relativePath) {
+          return { block: true, reason: "File paths must remain within the Sakura workspace" };
+        }
+        try {
+          await coordinator.beginFileMutation(relativePath);
+        } catch {
+          return {
+            block: true,
+            reason: "Unable to persist the Sakura mutation barrier; file mutation is blocked",
+          };
+        }
+        inFlightMutationPaths.set(event.toolCallId, relativePath);
+      }
+      return undefined;
     });
 
     pi.on("tool_result", async (event) => {
       let content = event.content?.map((entry) =>
         entry.type === "text" ? { ...entry, text: sanitizeText(entry.text) } : entry
       );
-      if ((event.toolName === "edit" || event.toolName === "write") && !event.isError && isRecord(event.input)) {
-        const path = event.input.path;
-        if (typeof path === "string") {
-          const relativePath = await workspaceRelativePath(workspacePath, workspaceRealPath, path);
-          if (relativePath) {
-            try {
-              await coordinator.recordChangedFile(relativePath);
-            } catch {
-              content = [{
-                type: "text",
-                text: "Sakura could not record the changed file; further mutations are blocked.",
-              }];
-              return { content, isError: true };
-            }
+      if (event.toolName === "edit" || event.toolName === "write") {
+        const relativePath = inFlightMutationPaths.get(event.toolCallId);
+        inFlightMutationPaths.delete(event.toolCallId);
+        if (relativePath && !event.isError) {
+          try {
+            await coordinator.completeFileMutation(relativePath);
+          } catch {
+            content = [{
+              type: "text",
+              text: "Sakura could not persist mutation completion; further mutations remain blocked.",
+            }];
+            return { content, isError: true };
           }
         }
       }

@@ -233,39 +233,89 @@ test("allows only one of two initial coordinators to submit and refreshes the lo
   }
 });
 
-test("fails closed in memory when recording a changed file cannot be persisted", async () => {
-  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-record-failure-"));
+test("persists a blocked mutation marker before execution and clears it after completion", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-mutation-marker-"));
   const workspace = join(root, "workspace");
-  const store = new FailingTaskStore(join(root, "tasks"));
+  const storeRoot = join(root, "tasks");
+  const store = new TaskStore(storeRoot);
   const coordinator = await TaskCoordinator.load(workspace, store);
 
   try {
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
-    store.failSaves = true;
+    await coordinator.beginFileMutation("src/a.ts");
 
-    await assert.rejects(coordinator.recordChangedFile("src/a.ts"), /storage unavailable/);
-    assert.equal(coordinator.snapshot.stage, "blocked");
-    assert.match(coordinator.snapshot.blockedReason ?? "", /record|change/i);
-    assert.doesNotMatch(coordinator.snapshot.blockedReason ?? "", /storage unavailable/i);
-    assert.equal(coordinator.canMutate(), false);
-    store.failSaves = false;
-    await coordinator.refresh();
-    assert.equal(coordinator.snapshot.stage, "blocked");
-    assert.equal(coordinator.canMutate(), false);
-    for (const tool of [
-      ["edit", {}],
-      ["write", {}],
-      ["bash", { command: "pnpm test" }],
-    ] as const) {
-      assert.equal(decideToolCall(coordinator.snapshot.stage, tool[0], tool[1]).allowed, false);
-    }
+    const interrupted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(interrupted.snapshot.stage, "blocked");
+    assert.equal(interrupted.canMutate(), false);
+    assert.deepEqual(interrupted.snapshot.changedFiles, ["src/a.ts"]);
+    assert.match(interrupted.snapshot.blockedReason ?? "", /mutation|completion/i);
+    assert.equal(decideToolCall(interrupted.snapshot.stage, "write", {}).allowed, false);
+
+    await coordinator.completeFileMutation("src/a.ts");
+    const completed = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(completed.snapshot.stage, "implementing");
+    assert.equal(completed.snapshot.blockedReason, undefined);
+    assert.deepEqual(completed.snapshot.changedFiles, ["src/a.ts"]);
+    assert.equal(completed.canMutate(), true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("does not publish a failed persistence update", async () => {
+test("keeps the durable marker blocked when completion persistence fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-completion-failure-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const store = new FailingTaskStore(storeRoot);
+  const coordinator = await TaskCoordinator.load(workspace, store);
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.beginFileMutation("src/a.ts");
+    store.failSaves = true;
+
+    await assert.rejects(coordinator.completeFileMutation("src/a.ts"), /storage unavailable/);
+    const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(restarted.snapshot.stage, "blocked");
+    assert.equal(restarted.canMutate(), false);
+    assert.deepEqual(restarted.snapshot.changedFiles, ["src/a.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("does not let stale mutation completion overwrite resubmitted requirements", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-stale-completion-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const coordinatorA = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+
+  try {
+    await coordinatorA.submitRequirements(completeDraft);
+    await coordinatorA.confirm("确认全部");
+    await coordinatorA.beginFileMutation("src/a.ts");
+
+    const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    await coordinatorB.submitRequirements({ ...completeDraft, summary: "Revision two." });
+
+    await assert.rejects(coordinatorA.completeFileMutation("src/a.ts"), TaskStateConflictError);
+    assert.equal(coordinatorA.snapshot.requirementRevision, 2);
+    assert.equal(coordinatorA.snapshot.stage, "awaiting_requirements_confirmation");
+    assert.deepEqual(coordinatorA.snapshot.changedFiles, ["src/a.ts"]);
+    assert.equal(coordinatorA.canMutate(), false);
+
+    const restored = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(restored.snapshot.requirementRevision, 2);
+    assert.equal(restored.snapshot.stage, "awaiting_requirements_confirmation");
+    assert.deepEqual(restored.snapshot.changedFiles, ["src/a.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("does not publish failed confirmation or submission persistence updates", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-"));
   const workspace = join(root, "workspace");
   const store = new FailingTaskStore(join(root, "tasks"));
@@ -282,30 +332,7 @@ test("does not publish a failed persistence update", async () => {
     assert.equal(coordinator.snapshot.stage, "awaiting_requirements_confirmation");
 
     await assert.rejects(coordinator.submitRequirements({ ...completeDraft, summary: "Changed" }), /storage unavailable/);
-    await assert.rejects(coordinator.recordChangedFile("src/a.ts"), /storage unavailable/);
     assert.deepEqual(coordinator.snapshot, beforeConfirm);
-
-    store.failSaves = false;
-    await coordinator.recordChangedFile("src/a.ts");
-    assert.deepEqual(coordinator.snapshot.changedFiles, ["src/a.ts"]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("serializes concurrent changed-file updates and persists both paths", async () => {
-  const { root, coordinator } = await createCoordinator();
-
-  try {
-    await Promise.all([
-      coordinator.recordChangedFile("src/z.ts"),
-      coordinator.recordChangedFile("src/a.ts"),
-      coordinator.recordChangedFile("src/z.ts"),
-    ]);
-
-    assert.deepEqual(coordinator.snapshot.changedFiles, ["src/a.ts", "src/z.ts"]);
-    const restored = await TaskCoordinator.load(coordinator.snapshot.workspace, new TaskStore(join(root, "tasks")));
-    assert.deepEqual(restored.snapshot.changedFiles, ["src/a.ts", "src/z.ts"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

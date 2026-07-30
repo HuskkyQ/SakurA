@@ -9,6 +9,8 @@ import {
 } from "./task-store.js";
 import type { RequirementDraft, TaskState } from "./types.js";
 
+const MUTATION_IN_FLIGHT_REASON = "File mutation is in progress; durable completion is pending";
+
 export class TaskCoordinator {
   private constructor(
     private state: TaskState,
@@ -17,7 +19,6 @@ export class TaskCoordinator {
   ) {}
 
   private mutationQueue: Promise<void> = Promise.resolve();
-  private localBlockReason: string | undefined;
 
   static async load(workspace: string, store = new TaskStore()): Promise<TaskCoordinator> {
     const resolvedWorkspace = resolve(workspace);
@@ -94,20 +95,36 @@ export class TaskCoordinator {
     });
   }
 
-  async recordChangedFile(path: string): Promise<void> {
+  async beginFileMutation(path: string): Promise<void> {
     await this.enqueue(async () => {
+      if (this.state.stage !== "implementing") {
+        throw new Error("File mutation requires confirmed requirements");
+      }
       const nextState: TaskState = {
         ...this.state,
+        stage: "blocked",
         changedFiles: [...new Set([...this.state.changedFiles, path])].sort(),
+        blockedReason: MUTATION_IN_FLIGHT_REASON,
         updatedAt: new Date().toISOString(),
       };
-      try {
-        await this.persist(nextState);
-      } catch (error) {
-        this.localBlockReason = "Changed-file tracking failed; further mutations are blocked";
-        this.state = this.applyLocalBlock(this.state);
-        throw error;
+      await this.persist(nextState);
+    });
+  }
+
+  async completeFileMutation(path: string): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.state.stage !== "blocked"
+        || this.state.blockedReason !== MUTATION_IN_FLIGHT_REASON
+        || !this.state.changedFiles.includes(path)) {
+        throw new Error("No matching file mutation awaits completion");
       }
+      const nextState: TaskState = {
+        ...this.state,
+        stage: "implementing",
+        updatedAt: new Date().toISOString(),
+      };
+      delete nextState.blockedReason;
+      await this.persist(nextState);
     });
   }
 
@@ -121,23 +138,13 @@ export class TaskCoordinator {
       throw error;
     }
     this.persistedState = nextState;
-    this.state = this.applyLocalBlock(nextState);
+    this.state = nextState;
   }
 
   private async reload(): Promise<void> {
     const persistedState = await this.store.load(this.state.workspace);
     this.persistedState = persistedState;
-    this.state = this.applyLocalBlock(persistedState ?? createInitialState(this.state.workspace));
-  }
-
-  private applyLocalBlock(state: TaskState): TaskState {
-    if (!this.localBlockReason || state.stage !== "implementing") return state;
-    return {
-      ...state,
-      stage: "blocked",
-      blockedReason: this.localBlockReason,
-      updatedAt: new Date().toISOString(),
-    };
+    this.state = persistedState ?? createInitialState(this.state.workspace);
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

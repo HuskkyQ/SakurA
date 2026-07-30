@@ -369,10 +369,20 @@ function assertStringArray(value: unknown, path: string, issues: string[], minIt
 export function sanitizeText(value: string): string {
   return value
     .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
-    .replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password)\s*([:=])\s*([^\s,;]+)/gi,
-      (match, name: string, separator: string, candidate: string) => isCredentialValue(candidate) ? `${name}${separator}[REDACTED]` : match)
+    .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "[REDACTED PRIVATE KEY]")
+    .replace(
+      /(["']?)((?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?access[_-]?key)?|password|token)(?:[_-][a-z0-9]+)*)\1(\s*[:=]\s*)(["']?)([^\s,;'"{}]+)\4/gi,
+      (match, nameQuote: string, name: string, separator: string, valueQuote: string, candidate: string) =>
+        isCredentialValue(candidate)
+          ? `${nameQuote}${name}${nameQuote}${separator}${valueQuote}[REDACTED]${valueQuote}`
+          : match,
+    )
     .replace(/\bbearer\s+([^\s,;]+)/gi,
-      (match, candidate: string) => isCredentialValue(candidate) ? "Bearer [REDACTED]" : match);
+      (match, candidate: string) => isCredentialValue(candidate) ? "Bearer [REDACTED]" : match)
+    .replace(
+      /\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
+      "$1[REDACTED]$3",
+    );
 }
 
 function isCredentialValue(value: string): boolean {

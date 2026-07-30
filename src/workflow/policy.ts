@@ -7,8 +7,11 @@ export interface ToolDecision {
 
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "inspect_project", "submit_requirements"]);
 const FILE_MUTATION_TOOLS = new Set(["edit", "write"]);
-const DANGEROUS_COMMAND = /\bsudo\b|\brm\s+(?:(?:-[^\s]*r[^\s]*)|--recursive)\b|\bgit\s+reset\s+--hard\b|\bgit\s+clean\b|\bgit\s+push\b[^\n;|&]*(?:--force|-f)\b/iu;
+const DANGEROUS_COMMAND = /\bsudo\b|\brm\s+(?:(?:-[^\s]*r[^\s]*)|--recursive)\b/iu;
 const AMBIGUOUS_SHELL = /['"\\$`(){}\[\]*?<>]/u;
+const ENV_OPTIONS_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
+const PACKAGE_OPTIONS_WITH_VALUE = new Set(["-p", "--package", "-c", "--call", "-C", "--dir", "--cwd", "--node-options", "--userconfig"]);
+const XARGS_OPTIONS_WITH_VALUE = new Set(["-a", "--arg-file", "-d", "--delimiter", "-E", "--eof", "-I", "--replace", "-L", "--max-lines", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars"]);
 
 export function decideToolCall(
   stage: WorkflowStage,
@@ -44,13 +47,76 @@ function isSafeShellCommand(command: string): boolean {
   if (command.replaceAll("&&", "").includes("&")) return false;
   return command.split(/(?:&&|\|\||;|\n|\|)/u).every((segment) => {
     const tokens = segment.trim().split(/\s+/u).filter(Boolean);
-    return tokens.every((token) => {
-      const basename = token.replace(/\\/gu, "/").split("/").at(-1)?.toLowerCase();
-      return basename !== "git"
-        && basename !== "git.exe"
-        && !/^git-[a-z0-9][a-z0-9-]*(?:\.exe)?$/u.test(basename ?? "");
-    });
+    return !executesGit(tokens, skipAssignments(tokens, 0));
   });
+}
+
+function executesGit(tokens: string[], index: number): boolean {
+  if (index >= tokens.length) return false;
+  const command = basename(tokens[index]!);
+  if (isGitExecutable(command)) return true;
+
+  if (command === "env") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, ENV_OPTIONS_WITH_VALUE, true));
+  }
+  if (command === "command") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, new Set(), false));
+  }
+  if (command === "npx" || command === "bunx") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, PACKAGE_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "xargs") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, XARGS_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "pnpm" || command === "npm" || command === "yarn") {
+    const subcommandIndex = findWrappedCommand(tokens, index + 1, PACKAGE_OPTIONS_WITH_VALUE, false);
+    const subcommand = tokens[subcommandIndex]?.toLowerCase();
+    if (subcommand === "exec" || subcommand === "dlx") {
+      return executesGit(tokens, findWrappedCommand(tokens, subcommandIndex + 1, PACKAGE_OPTIONS_WITH_VALUE, false));
+    }
+  }
+  return false;
+}
+
+function findWrappedCommand(
+  tokens: string[],
+  start: number,
+  optionsWithValue: ReadonlySet<string>,
+  allowAssignments: boolean,
+): number {
+  let index = start;
+  while (index < tokens.length) {
+    const token = tokens[index]!;
+    if (token === "--") return index + 1;
+    if (allowAssignments && isAssignment(token)) {
+      index += 1;
+      continue;
+    }
+    if (!token.startsWith("-")) return index;
+    const option = token.split("=", 1)[0]!;
+    index += optionsWithValue.has(option) && !token.includes("=") ? 2 : 1;
+  }
+  return index;
+}
+
+function skipAssignments(tokens: string[], start: number): number {
+  let index = start;
+  while (index < tokens.length && isAssignment(tokens[index]!)) index += 1;
+  return index;
+}
+
+function isAssignment(token: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*=/u.test(token);
+}
+
+function basename(token: string): string {
+  return token.replace(/\\/gu, "/").split("/").at(-1)?.toLowerCase() ?? "";
+}
+
+function isGitExecutable(value: string): boolean {
+  return value === "git"
+    || value === "git.exe"
+    || /^git-[a-z0-9][a-z0-9-]*(?:\.exe)?$/u.test(value);
 }
 
 function getCommand(input: unknown): string {

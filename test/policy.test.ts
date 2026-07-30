@@ -6,8 +6,33 @@ import test from "node:test";
 
 import { createWriteToolDefinition, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 
+import { TaskCoordinator } from "../src/workflow/coordinator.js";
 import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
 import { decideToolCall } from "../src/workflow/policy.js";
+import { TaskStore } from "../src/workflow/task-store.js";
+import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
+
+class FailingTaskStore extends TaskStore {
+  failSaves = false;
+
+  override async save(state: TaskState, expectedState: TaskState | undefined): Promise<void> {
+    if (this.failSaves) throw new Error("storage unavailable");
+    await super.save(state, expectedState);
+  }
+}
+
+const completeDraft: RequirementDraft = {
+  summary: "Implement the confirmed change.",
+  source: "text",
+  items: [{
+    id: "BUG-1",
+    kind: "bug",
+    title: "Fix the requested behavior.",
+    scope: ["src"],
+    acceptanceCriteria: ["The change is implemented."],
+  }],
+  questions: [],
+};
 
 test("edit, write, bash, and unknown tools are blocked before requirement confirmation", () => {
   for (const stage of ["intake", "awaiting_requirements_confirmation", "blocked", "completed"] as const) {
@@ -71,6 +96,11 @@ test("dangerous shell commands and every Git write are blocked through chains an
     "git notes add -m note",
     "git replace abc def",
     "git config user.name bypass",
+    "npx --yes git-commit -am bypass",
+    "pnpm exec git-add src/a.ts",
+    "pnpm dlx git-checkout main",
+    "npm exec -- git-add src/a.ts",
+    "xargs -n 1 git-commit",
   ]) {
     const decision = decideToolCall("implementing", "bash", { command });
     assert.equal(decision.allowed, false, command);
@@ -79,6 +109,20 @@ test("dangerous shell commands and every Git write are blocked through chains an
     decideToolCall("implementing", "bash", { command: "git commit -am bypass" }).reason ?? "",
     /Git calls or ambiguous shell syntax/,
   );
+});
+
+test("Git-like ordinary arguments are allowed when they are not executable positions", () => {
+  for (const command of [
+    "pnpm test git-hooks",
+    "echo git-add",
+    "rg git-checkout docs",
+    "pnpm exec prettier git-hooks",
+    "env DOC_NAME=git-commit pnpm test",
+    "echo git push --force",
+    "printf git clean -fd",
+  ]) {
+    assert.equal(decideToolCall("implementing", "bash", { command }).allowed, true, command);
+  }
 });
 
 test("extension rejects external and symlink-escaping paths but permits new internal write targets", async () => {
@@ -119,7 +163,7 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
   const images = [{ type: "image", data: "image-data", mimeType: "image/png" }];
   const harness = createExtensionHarnessWithCoordinator(workspace, {
     confirm: async () => ({ confirmedIds: ["FEATURE-1"], completed: true }),
-    recordChangedFile: async (path: string) => { changedFiles.push(path); },
+    beginFileMutation: async (path: string) => { changedFiles.push(path); },
   });
 
   try {
@@ -133,12 +177,192 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
       images,
     });
 
-    const result = harness.handlers.get("tool_result") as ((event: { toolName: string; isError: boolean; input: Record<string, unknown> }) => Promise<void>);
-    await result({ toolName: "write", isError: false, input: { path: "src/new.ts" } });
-    await result({ toolName: "edit", isError: true, input: { path: "src/failed.ts" } });
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const result = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      isError: boolean;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+    }) => Promise<void>);
+    const writeInput = { path: "src/new.ts", content: "" };
+    assert.equal(await toolCall({ toolCallId: "write-new", toolName: "write", input: writeInput }), undefined);
+    await result({
+      toolCallId: "write-new",
+      toolName: "write",
+      isError: false,
+      input: writeInput,
+      content: [{ type: "text", text: "done" }],
+    });
+    await result({
+      toolCallId: "failed-without-begin",
+      toolName: "edit",
+      isError: true,
+      input: { path: "src/failed.ts" },
+      content: [{ type: "text", text: "failed" }],
+    });
     assert.deepEqual(changedFiles, ["src/new.ts"]);
   } finally {
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("extension durably marks a file before mutation and restores implementing only after success", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-durable-marker-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinator = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinator.submitRequirements(completeDraft);
+  await coordinator.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+      isError: boolean;
+    }) => Promise<{ isError?: boolean } | undefined>);
+
+    const firstCall = {
+      toolCallId: "write-one",
+      toolName: "write",
+      input: { path: "src/a.ts", content: "export {};\n" },
+    };
+    assert.equal(await toolCall(firstCall), undefined);
+
+    const interrupted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(interrupted.snapshot.stage, "blocked");
+    assert.equal(interrupted.canMutate(), false);
+    assert.deepEqual(interrupted.snapshot.changedFiles, ["src/a.ts"]);
+
+    const secondCall = await toolCall({
+      toolCallId: "edit-two",
+      toolName: "edit",
+      input: { path: "src/b.ts", oldText: "a", newText: "b" },
+    });
+    assert.equal(secondCall?.block, true);
+
+    const completion = await toolResult({
+      toolCallId: "write-one",
+      toolName: "write",
+      input: firstCall.input,
+      content: [{ type: "text", text: "Wrote src/a.ts" }],
+      isError: false,
+    });
+    assert.notEqual(completion?.isError, true);
+
+    const completed = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(completed.snapshot.stage, "implementing");
+    assert.equal(completed.snapshot.blockedReason, undefined);
+    assert.deepEqual(completed.snapshot.changedFiles, ["src/a.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("extension leaves the durable marker blocked when completion cannot be saved", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-durable-failure-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const store = new FailingTaskStore(storeRoot);
+  const coordinator = await TaskCoordinator.load(workspace, store);
+  await coordinator.submitRequirements(completeDraft);
+  await coordinator.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+      isError: boolean;
+    }) => Promise<{ content?: Array<{ type: "text"; text: string }>; isError?: boolean } | undefined>);
+
+    const input = { path: "src/a.ts", content: "export {};\n" };
+    assert.equal(await toolCall({ toolCallId: "write-fails", toolName: "write", input }), undefined);
+    store.failSaves = true;
+    const completion = await toolResult({
+      toolCallId: "write-fails",
+      toolName: "write",
+      input,
+      content: [{ type: "text", text: "Wrote src/a.ts" }],
+      isError: false,
+    });
+
+    assert.equal(completion?.isError, true);
+    assert.match(completion?.content?.[0]?.text ?? "", /completion|blocked/i);
+    const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(restarted.snapshot.stage, "blocked");
+    assert.equal(restarted.canMutate(), false);
+    assert.deepEqual(restarted.snapshot.changedFiles, ["src/a.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("extension cannot complete an old mutation over a newer requirements revision", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-stale-completion-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinatorA = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinatorA.submitRequirements(completeDraft);
+  await coordinatorA.confirm("确认全部");
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinatorA);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
+    const toolResult = harness.handlers.get("tool_result") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      content: Array<{ type: "text"; text: string }>;
+      isError: boolean;
+    }) => Promise<{ isError?: boolean } | undefined>);
+
+    const input = { path: "src/a.ts", content: "export {};\n" };
+    assert.equal(await toolCall({ toolCallId: "write-stale", toolName: "write", input }), undefined);
+    const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    await coordinatorB.submitRequirements({ ...completeDraft, summary: "Revision two." });
+
+    const completion = await toolResult({
+      toolCallId: "write-stale",
+      toolName: "write",
+      input,
+      content: [{ type: "text", text: "Wrote src/a.ts" }],
+      isError: false,
+    });
+    assert.equal(completion?.isError, true);
+
+    const latest = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(latest.snapshot.requirementRevision, 2);
+    assert.equal(latest.snapshot.stage, "awaiting_requirements_confirmation");
+    assert.deepEqual(latest.snapshot.changedFiles, ["src/a.ts"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -258,10 +482,18 @@ test("extension redacts text in every tool result while preserving images and sa
         {
           type: "text",
           text: [
-            "API_KEY=env-secret-12345",
-            "export ACCESS_TOKEN=bash-secret-12345",
+            "OPENAI_API_KEY=openai-secret-12345",
+            "MY_ACCESS_TOKEN=my-access-secret-12345",
+            "AWS_SECRET_ACCESS_KEY=aws-secret-12345",
+            "{\"api_key\":\"json-secret-12345\"}",
+            "export OPENAI_API_KEY='quoted-secret-12345'",
             "Authorization: Bearer bearer-secret-12345",
             "ghp_12345678901234567890",
+            "-----BEGIN PRIVATE KEY-----",
+            "private-material-12345",
+            "-----END PRIVATE KEY-----",
+            "DATABASE_URL=postgresql://app:database-secret-12345@localhost:5432/app",
+            "OPENAI_API_KEY=<placeholder>",
             "API_KEY=demo",
             "token: string",
             "普通中文保留",
@@ -276,9 +508,20 @@ test("extension redacts text in every tool result while preserving images and sa
     const text = result.content[0];
     assert.equal(text?.type, "text");
     const redacted = text?.type === "text" ? text.text : "";
-    for (const secret of ["env-secret-12345", "bash-secret-12345", "bearer-secret-12345", "ghp_12345678901234567890"]) {
+    for (const secret of [
+      "openai-secret-12345",
+      "my-access-secret-12345",
+      "aws-secret-12345",
+      "json-secret-12345",
+      "quoted-secret-12345",
+      "bearer-secret-12345",
+      "ghp_12345678901234567890",
+      "private-material-12345",
+      "database-secret-12345",
+    ]) {
       assert.doesNotMatch(redacted, new RegExp(secret));
     }
+    assert.match(redacted, /OPENAI_API_KEY=<placeholder>/);
     assert.match(redacted, /API_KEY=demo/);
     assert.match(redacted, /token: string/);
     assert.match(redacted, /普通中文保留/);
@@ -350,18 +593,25 @@ test("extension blocks tools when refreshing workflow state fails", async () => 
   }
 });
 
-test("extension reports changed-file recording failure and blocks later mutations", async () => {
+test("extension reports mutation completion failure and blocks later mutations", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-record-failure-"));
   const snapshot = { stage: "implementing" };
   const harness = createExtensionHarnessWithCoordinator(workspace, {
     snapshot,
-    recordChangedFile: async () => {
+    beginFileMutation: async () => {
       snapshot.stage = "blocked";
+    },
+    completeFileMutation: async () => {
       throw new Error("API_KEY=storage-secret-12345");
     },
   });
 
   try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean } | undefined>);
     const toolResult = harness.handlers.get("tool_result") as ((event: {
       toolName: string;
       toolCallId: string;
@@ -369,22 +619,23 @@ test("extension reports changed-file recording failure and blocks later mutation
       input: Record<string, unknown>;
       content: Array<{ type: "text"; text: string }>;
     }) => Promise<{ content?: Array<{ type: "text"; text: string }>; isError?: boolean } | undefined>);
+    const writeInput = { path: "src/a.ts", content: "" };
+    assert.equal(await toolCall({
+      toolCallId: "write-result",
+      toolName: "write",
+      input: writeInput,
+    }), undefined);
     const recordResult = await toolResult({
       toolName: "write",
       toolCallId: "write-result",
       isError: false,
-      input: { path: "src/a.ts" },
+      input: writeInput,
       content: [{ type: "text", text: "Wrote src/a.ts" }],
     });
     assert.equal(recordResult?.isError, true);
     assert.match(recordResult?.content?.[0]?.text ?? "", /record|blocked/i);
     assert.doesNotMatch(recordResult?.content?.[0]?.text ?? "", /storage-secret/i);
 
-    const toolCall = harness.handlers.get("tool_call") as ((event: {
-      toolCallId: string;
-      toolName: string;
-      input: Record<string, unknown>;
-    }) => Promise<{ block?: boolean } | undefined>);
     for (const [toolCallId, toolName, input] of [
       ["later-edit", "edit", { path: "src/b.ts" }],
       ["later-write", "write", { path: "src/c.ts" }],
@@ -434,7 +685,7 @@ test("workspace aliases permit absolute internal paths and record normalized cha
 
   try {
     const harness = createExtensionHarnessWithCoordinator(alias, {
-      recordChangedFile: async (path: string) => { changedFiles.push(path); },
+      beginFileMutation: async (path: string) => { changedFiles.push(path); },
     });
     const toolCall = harness.handlers.get("tool_call") as ((event: { toolName: string; input: Record<string, unknown> }) => Promise<{ block?: boolean; reason?: string } | undefined>);
     const toolResult = harness.handlers.get("tool_result") as ((event: { toolName: string; isError: boolean; input: Record<string, unknown> }) => Promise<void>);
@@ -483,7 +734,8 @@ function createExtensionHarnessWithCoordinator(
   workspace: string,
   coordinatorOverrides: {
     confirm?: () => Promise<{ confirmedIds: string[]; completed: boolean }>;
-    recordChangedFile?: (path: string) => Promise<void>;
+    beginFileMutation?: (path: string) => Promise<void>;
+    completeFileMutation?: (path: string) => Promise<void>;
     refresh?: () => Promise<void>;
     snapshot?: { stage: string };
   },
@@ -501,7 +753,27 @@ function createExtensionHarnessWithCoordinator(
   createSakuraExtension(workspace, {
     snapshot: { stage: "implementing" },
     refresh: async () => undefined,
+    beginFileMutation: async () => undefined,
+    completeFileMutation: async () => undefined,
     ...coordinatorOverrides,
   } as never)(pi);
+  return { handlers, tools, commands };
+}
+
+function createExtensionHarnessForCoordinator(
+  workspace: string,
+  coordinator: TaskCoordinator,
+): { handlers: Map<string, unknown>; tools: string[]; commands: string[] } {
+  const handlers = new Map<string, unknown>();
+  const tools: string[] = [];
+  const commands: string[] = [];
+  const pi = {
+    registerTool(tool: ToolDefinition) { tools.push(tool.name); },
+    registerCommand(name: string) { commands.push(name); },
+    on(event: string, handler: unknown) {
+      handlers.set(event, handler);
+    },
+  } as unknown as ExtensionAPI;
+  createSakuraExtension(workspace, coordinator)(pi);
   return { handlers, tools, commands };
 }
