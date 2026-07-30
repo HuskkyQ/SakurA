@@ -30,7 +30,7 @@ export function registerRequirementsTool(pi: ExtensionAPI, coordinator: TaskCoor
   pi.registerTool({
     name: "submit_requirements",
     label: "Submit Requirements",
-    description: "Submit structured requirements for confirmation. Resubmitting requirements invalidates any prior confirmation.",
+    description: "Submit the complete current requirement list before editing. Resubmitting creates a new revision and invalidates confirmation.",
     parameters: requirementParameters,
     async execute(_toolCallId, params) {
       const draft = params as RequirementDraft;
