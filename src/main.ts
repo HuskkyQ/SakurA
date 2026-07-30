@@ -1,4 +1,10 @@
+import { resolve } from "node:path";
+
+import { InteractiveMode } from "@earendil-works/pi-coding-agent";
+
+import { createSakuraRuntime } from "./runtime/create-runtime.js";
 import { VERSION } from "./version.js";
+import { TaskCoordinator } from "./workflow/coordinator.js";
 
 export interface CliIo {
   stdout: { write(chunk: string): void };
@@ -16,6 +22,15 @@ export async function main(args: string[], io: CliIo = process): Promise<number>
     return 2;
   }
 
-  io.stderr.write("Interactive runtime is not initialized yet.\n");
-  return 1;
+  const workspace = resolve(process.cwd());
+  const coordinator = await TaskCoordinator.load(workspace);
+  const runtime = await createSakuraRuntime(workspace, coordinator);
+  const mode = new InteractiveMode(runtime, {
+    migratedProviders: [],
+    initialImages: [],
+    initialMessages: [],
+    ...(runtime.modelFallbackMessage ? { modelFallbackMessage: runtime.modelFallbackMessage } : {}),
+  });
+  await mode.run();
+  return 0;
 }
