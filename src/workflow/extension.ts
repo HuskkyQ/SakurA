@@ -146,6 +146,7 @@ export function createSakuraExtension(
       let content = event.content?.map((entry) =>
         entry.type === "text" ? { ...entry, text: sanitizeText(entry.text) } : entry
       );
+      const details = sanitizeToolResultDetails(event.details);
       const mutation = inFlightMutations.get(event.toolCallId);
       inFlightMutations.delete(event.toolCallId);
       if (mutation && !event.isError) {
@@ -160,12 +161,23 @@ export function createSakuraExtension(
             type: "text",
             text: "Sakura could not persist mutation completion; further mutations remain blocked.",
           }];
-          return { content, isError: true };
+          return { content, details, isError: true };
         }
       }
-      return content ? { content } : undefined;
+      return content || details !== undefined ? { content, details } : undefined;
     });
   };
+}
+
+function sanitizeToolResultDetails(value: unknown): unknown {
+  if (typeof value === "string") return sanitizeText(value);
+  if (Array.isArray(value)) return value.map(sanitizeToolResultDetails);
+  if (!isRecord(value)) return value;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return value;
+  return Object.assign(Object.create(prototype) as Record<string, unknown>, Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, sanitizeToolResultDetails(entry)]),
+  ));
 }
 
 function isConfirmationInput(value: string): boolean {

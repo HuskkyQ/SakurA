@@ -21,6 +21,8 @@ interface LockOptions {
 
 interface ProperLockfile {
   lock(path: string, options: LockOptions): Promise<() => Promise<void>>;
+  check(path: string, options: Pick<LockOptions, "realpath">): Promise<boolean>;
+  unlock(path: string, options: Pick<LockOptions, "realpath">): Promise<void>;
 }
 
 const require = createRequire(import.meta.url);
@@ -113,12 +115,46 @@ export class TaskStore {
       try {
         await release();
       } catch (error) {
+        let lockRemains = true;
+        try {
+          lockRemains = await properLockfile.check(filePath, { realpath: false });
+        } catch {
+          // A failed check cannot prove that the lock was released.
+        }
+        if (lockRemains) {
+          try {
+            if (committed) await restoreExpectedState(filePath, expectedState);
+          } finally {
+            await properLockfile.unlock(filePath, { realpath: false }).catch(() => undefined);
+          }
+          throw error;
+        }
         if (!committed
           || taskStateToken(await this.load(state.workspace)) !== taskStateToken(sanitizedState)) {
           throw error;
         }
       }
     }
+  }
+}
+
+async function restoreExpectedState(filePath: string, expectedState: TaskState | undefined): Promise<void> {
+  if (expectedState === undefined) {
+    await unlink(filePath).catch((error: unknown) => {
+      if (!isErrnoException(error, "ENOENT")) throw error;
+    });
+    return;
+  }
+
+  const sanitizedState = sanitizeTaskState(expectedState);
+  if (!isTaskState(sanitizedState)) throw new Error("Invalid expected task state");
+  const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.rollback.tmp`;
+  try {
+    await writeFile(temporaryPath, `${JSON.stringify(sanitizedState, null, 2)}\n`, { mode: 0o600 });
+    await rename(temporaryPath, filePath);
+    await chmod(filePath, 0o600).catch(() => undefined);
+  } finally {
+    await unlink(temporaryPath).catch(() => undefined);
   }
 }
 
@@ -397,18 +433,35 @@ export function sanitizeText(value: string): string {
 }
 
 function sanitizeUrlsAndExplicitFields(value: string): string {
-  const urlPattern = /\b[a-z][a-z0-9+.-]*:\/\/(?:<[^>\s]+>|[^\s"<>`])+/gi;
+  const schemePattern = /\b[a-z][a-z0-9+.-]*:\/\//gi;
+  const schemes = [...value.matchAll(schemePattern)];
   let result = "";
   let cursor = 0;
 
-  for (const match of value.matchAll(urlPattern)) {
+  for (let matchIndex = 0; matchIndex < schemes.length; matchIndex += 1) {
+    const match = schemes[matchIndex]!;
     const index = match.index;
+    if (index < cursor) continue;
+    const nextSchemeIndex = schemes[matchIndex + 1]?.index ?? value.length;
+    const candidateEnd = Math.min(findUrlCandidateEnd(value, index, match[0].length), nextSchemeIndex);
     result += sanitizeExplicitFields(value.slice(cursor, index));
-    result += sanitizeUrl(match[0]);
-    cursor = index + match[0].length;
+    result += sanitizeUrl(value.slice(index, candidateEnd));
+    cursor = candidateEnd;
   }
 
   return result + sanitizeExplicitFields(value.slice(cursor));
+}
+
+function findUrlCandidateEnd(value: string, start: number, schemeLength: number): number {
+  const bodyStart = start + schemeLength;
+  if (value[bodyStart] === "<") {
+    const closingBracket = value.indexOf(">", bodyStart + 1);
+    return closingBracket < 0 ? value.length : closingBracket + 1;
+  }
+  for (let index = bodyStart; index < value.length; index += 1) {
+    if (/\s|["<>`]/u.test(value[index]!)) return index;
+  }
+  return value.length;
 }
 
 function sanitizeUrl(value: string): string {
@@ -420,6 +473,8 @@ function sanitizeUrl(value: string): string {
   if (userinfoEnd >= 0) {
     const userinfo = authority.slice(0, userinfoEnd);
     authority = `${sanitizeUrlUserinfo(userinfo)}@${authority.slice(userinfoEnd + 1)}`;
+  } else {
+    authority = sanitizeExplicitFields(authority).replaceAll("[REDACTED]", "REDACTED");
   }
 
   const suffix = value.slice(authorityEnd)

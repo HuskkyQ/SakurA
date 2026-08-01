@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createWriteToolDefinition, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+  createExtensionRuntime,
+  createWriteToolDefinition,
+  ExtensionRunner,
+  type Extension,
+  type ExtensionAPI,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
 import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
@@ -111,6 +118,10 @@ test("dangerous shell commands and every Git write are blocked through chains an
     "nohup -- git-add src/a.ts",
     "time -p -- git-checkout main",
     "exec -- git status",
+    "xcrun git status",
+    "xcrun --sdk macosx git status",
+    "xcrun -toolchain default --run /usr/bin/git status",
+    "xcrun --find git",
   ]) {
     const decision = decideToolCall("implementing", "bash", { command });
     assert.equal(decision.allowed, false, command);
@@ -132,6 +143,8 @@ test("Git-like ordinary arguments are allowed when they are not executable posit
     "printf git clean -fd",
     "command -v git",
     "command -V git",
+    "xcrun --find clang",
+    "xcrun --sdk macosx swift --version",
   ]) {
     assert.equal(decideToolCall("implementing", "bash", { command }).allowed, true, command);
   }
@@ -270,6 +283,24 @@ test("URL path retains legal comma and semicolon characters", () => {
     sanitizeText("https://example.com/a,b;c"),
     "https://example.com/a,b;c",
   );
+});
+
+test("URL scanning redacts nested, adjacent, and authority credential fields independently", () => {
+  for (const [value, expected] of [
+    [
+      "https://example.com/?redirect=https://user:inner-secret@example.net/path",
+      "https://example.com/?redirect=https://user:[REDACTED]@example.net/path",
+    ],
+    [
+      "https://example.com/path,https://user:second-secret@example.net/path",
+      "https://example.com/path,https://user:[REDACTED]@example.net/path",
+    ],
+    ["https://TOKEN=top-secret", "https://TOKEN=REDACTED"],
+  ] as const) {
+    const sanitized = sanitizeText(value);
+    assert.equal(sanitized, expected, value);
+    assert.doesNotThrow(() => new URL(sanitized), value);
+  }
 });
 
 test("extension rejects external and symlink-escaping paths but permits new internal write targets", async () => {
@@ -460,6 +491,8 @@ test("extension leaves the durable marker blocked when completion cannot be save
     const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
     assert.equal(restarted.snapshot.stage, "blocked");
     assert.equal(restarted.canMutate(), false);
+    assert.match(restarted.snapshot.blockedReason ?? "", /persist|durabl/i);
+    assert.match(restarted.snapshot.blockedReason ?? "", /verify|resubmit|recover/i);
     assert.deepEqual(restarted.snapshot.changedFiles, ["src/a.ts"]);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -871,8 +904,68 @@ test("extension redacts text in every tool result while preserving images and sa
     assert.match(redacted, /token: string/);
     assert.match(redacted, /普通中文保留/);
     assert.equal(result.content[1], image);
-    assert.equal(result.details, undefined);
+    assert.deepEqual(result.details, { raw: "API_KEY=[REDACTED]" });
     assert.equal(details.raw, "API_KEY=details-secret-12345");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("ExtensionRunner recursively redacts tool-result details before they return to the agent", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-runner-redaction-"));
+  const harness = createExtensionHarness(workspace);
+  const handlers = new Map(
+    [...harness.handlers].map(([event, handler]) => [event, [handler]]),
+  ) as Extension["handlers"];
+  const extension = {
+    path: "sakura-test-extension",
+    resolvedPath: "sakura-test-extension",
+    sourceInfo: { source: "test" },
+    handlers,
+    tools: new Map(),
+    messageRenderers: new Map(),
+    commands: new Map(),
+    flags: new Map(),
+    shortcuts: new Map(),
+  } as unknown as Extension;
+  const runner = new ExtensionRunner(
+    [extension],
+    createExtensionRuntime(),
+    workspace,
+    undefined as never,
+    undefined as never,
+  );
+  const details = {
+    raw: "API_KEY=runner-secret-12345",
+    nested: ["Bearer nested-secret-12345", { count: 2, ok: true, empty: null }],
+    binary: new Uint8Array([1, 2, 3]),
+    createdAt: new Date("2026-08-01T00:00:00.000Z"),
+  };
+
+  try {
+    const result = await runner.emitToolResult({
+      type: "tool_result",
+      toolName: "custom_reader",
+      toolCallId: "runner-redact-1",
+      input: {},
+      content: [{ type: "text", text: "TOKEN=content-secret-12345" }],
+      details,
+      isError: false,
+    });
+
+    assert.deepEqual(result?.details, {
+      raw: "API_KEY=[REDACTED]",
+      nested: ["Bearer [REDACTED]", { count: 2, ok: true, empty: null }],
+      binary: new Uint8Array([1, 2, 3]),
+      createdAt: new Date("2026-08-01T00:00:00.000Z"),
+    });
+    assert.deepEqual(details, {
+      raw: "API_KEY=runner-secret-12345",
+      nested: ["Bearer nested-secret-12345", { count: 2, ok: true, empty: null }],
+      binary: new Uint8Array([1, 2, 3]),
+      createdAt: new Date("2026-08-01T00:00:00.000Z"),
+    });
+    assert.deepEqual(result?.content, [{ type: "text", text: "TOKEN=[REDACTED]" }]);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

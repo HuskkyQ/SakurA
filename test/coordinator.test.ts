@@ -278,9 +278,13 @@ test("keeps the durable marker blocked when completion persistence fails", async
     store.failSaves = true;
 
     await assert.rejects(coordinator.completeFileMutation("src/a.ts"), /storage unavailable/);
+    assert.match(coordinator.snapshot.blockedReason ?? "", /persist|durabl/i);
+    assert.match(coordinator.snapshot.blockedReason ?? "", /verify|resubmit|recover/i);
     const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
     assert.equal(restarted.snapshot.stage, "blocked");
     assert.equal(restarted.canMutate(), false);
+    assert.match(restarted.snapshot.blockedReason ?? "", /persist|durabl/i);
+    assert.match(restarted.snapshot.blockedReason ?? "", /verify|resubmit|recover/i);
     assert.deepEqual(restarted.snapshot.changedFiles, ["src/a.ts"]);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -315,6 +319,44 @@ test("treats a matching committed state as saved when lock release fails after r
     const restarted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
     assert.equal(coordinator.snapshot.stage, "implementing");
     assert.deepEqual(coordinator.snapshot, restarted.snapshot);
+  } finally {
+    properLockfile.lock = originalLock;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects a committed save when release leaves the lock behind and cleans it for the next save", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-residual-lock-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const store = new TaskStore(storeRoot);
+  const properLockfile = createRequire(import.meta.url)("proper-lockfile") as {
+    lock(path: string, options: unknown): Promise<() => Promise<void>>;
+    check(path: string, options: unknown): Promise<boolean>;
+  };
+  const originalLock = properLockfile.lock;
+
+  try {
+    const initial = await TaskCoordinator.load(workspace, store);
+    await initial.submitRequirements(completeDraft);
+    const expected = await store.load(workspace);
+    assert.ok(expected);
+    const next = { ...expected, updatedAt: "2026-08-01T00:00:01.000Z" };
+
+    properLockfile.lock = async (path, options) => {
+      await originalLock(path, options);
+      return async () => {
+        throw new Error("lock release failed and lock remains");
+      };
+    };
+
+    await assert.rejects(store.save(next, expected), /lock release failed and lock remains/);
+    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), false);
+
+    properLockfile.lock = originalLock;
+    const rolledBack = await store.load(workspace);
+    assert.deepEqual(rolledBack, expected);
+    await store.save({ ...expected, updatedAt: "2026-08-01T00:00:02.000Z" }, rolledBack);
   } finally {
     properLockfile.lock = originalLock;
     await rm(root, { recursive: true, force: true });

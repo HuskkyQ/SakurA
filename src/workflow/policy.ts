@@ -15,6 +15,7 @@ const XARGS_OPTIONS_WITH_VALUE = new Set(["-a", "--arg-file", "-d", "--delimiter
 const NICE_OPTIONS_WITH_VALUE = new Set(["-n", "--adjustment"]);
 const TIME_OPTIONS_WITH_VALUE = new Set(["-f", "--format", "-o", "--output"]);
 const EXEC_OPTIONS_WITH_VALUE = new Set(["-a"]);
+const XCRUN_OPTIONS_WITH_VALUE = new Set(["-sdk", "--sdk", "-toolchain", "--toolchain"]);
 const NO_OPTIONS_WITH_VALUE = new Set<string>();
 
 export function decideToolCall(
@@ -79,6 +80,9 @@ function executesGit(tokens: string[], index: number): boolean {
   }
   if (command === "exec") {
     return executesGit(tokens, findWrappedCommand(tokens, index + 1, EXEC_OPTIONS_WITH_VALUE, false));
+  }
+  if (command === "xcrun") {
+    return executesGit(tokens, findWrappedCommand(tokens, index + 1, XCRUN_OPTIONS_WITH_VALUE, false));
   }
   if (command === "npx" || command === "bunx") {
     return executesGit(tokens, findWrappedCommand(tokens, index + 1, PACKAGE_OPTIONS_WITH_VALUE, false));

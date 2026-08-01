@@ -9,7 +9,7 @@ import {
 } from "./task-store.js";
 import type { InFlightMutation, RequirementDraft, TaskState } from "./types.js";
 
-const MUTATION_IN_FLIGHT_REASON = "Mutation is in progress; durable completion is pending";
+const MUTATION_IN_FLIGHT_REASON = "Mutation completion is not durably confirmed; verify the change and resubmit requirements to recover before further mutations";
 
 export class TaskCoordinator {
   private constructor(
