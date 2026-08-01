@@ -17,7 +17,8 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "prepack": "pnpm build",
     "start": "pnpm build && node bin/sakura.js",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:package": "node scripts/package-smoke.mjs"
   },
   "engines": {
     "node": ">=22.19.0 <27"
