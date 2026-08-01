@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,8 +21,12 @@ interface LockOptions {
 
 interface ProperLockfile {
   lock(path: string, options: LockOptions): Promise<() => Promise<void>>;
-  check(path: string, options: Pick<LockOptions, "realpath">): Promise<boolean>;
-  unlock(path: string, options: Pick<LockOptions, "realpath">): Promise<void>;
+}
+
+interface LockIdentity {
+  dev: number;
+  ino: number;
+  birthtimeMs: number;
 }
 
 const require = createRequire(import.meta.url);
@@ -94,6 +98,8 @@ export class TaskStore {
         randomize: true,
       },
     });
+    const lockPath = `${filePath}.lock`;
+    const lockIdentity = await readLockIdentity(lockPath);
 
     let committed = false;
     try {
@@ -115,17 +121,11 @@ export class TaskStore {
       try {
         await release();
       } catch (error) {
-        let lockRemains = true;
-        try {
-          lockRemains = await properLockfile.check(filePath, { realpath: false });
-        } catch {
-          // A failed check cannot prove that the lock was released.
-        }
-        if (lockRemains) {
+        if (await hasLockIdentity(lockPath, lockIdentity)) {
           try {
             if (committed) await restoreExpectedState(filePath, expectedState);
           } finally {
-            await properLockfile.unlock(filePath, { realpath: false }).catch(() => undefined);
+            await removeOwnedResidualLock(lockPath, lockIdentity);
           }
           throw error;
         }
@@ -135,6 +135,36 @@ export class TaskStore {
         }
       }
     }
+  }
+}
+
+async function readLockIdentity(lockPath: string): Promise<LockIdentity> {
+  const stats = await lstat(lockPath);
+  return { dev: stats.dev, ino: stats.ino, birthtimeMs: stats.birthtimeMs };
+}
+
+async function hasLockIdentity(lockPath: string, expected: LockIdentity): Promise<boolean> {
+  try {
+    const current = await readLockIdentity(lockPath);
+    return current.dev === expected.dev
+      && current.ino === expected.ino
+      && current.birthtimeMs === expected.birthtimeMs;
+  } catch (error: unknown) {
+    if (isErrnoException(error, "ENOENT")) return false;
+    throw error;
+  }
+}
+
+async function removeOwnedResidualLock(
+  lockPath: string,
+  lockIdentity: LockIdentity,
+): Promise<void> {
+  if (await hasLockIdentity(lockPath, lockIdentity)) {
+    await rmdir(lockPath);
+  }
+
+  if (await hasLockIdentity(lockPath, lockIdentity)) {
+    throw new Error("Unable to remove the residual task lock");
   }
 }
 

@@ -331,10 +331,15 @@ test("rejects a committed save when release leaves the lock behind and cleans it
   const storeRoot = join(root, "tasks");
   const store = new TaskStore(storeRoot);
   const properLockfile = createRequire(import.meta.url)("proper-lockfile") as {
-    lock(path: string, options: unknown): Promise<() => Promise<void>>;
     check(path: string, options: unknown): Promise<boolean>;
   };
-  const originalLock = properLockfile.lock;
+  const properLockfilePath = createRequire(import.meta.url).resolve("proper-lockfile");
+  const gracefulFs = createRequire(properLockfilePath)("graceful-fs") as {
+    rmdir(path: string, callback: (error?: NodeJS.ErrnoException | null) => void): void;
+  };
+  const originalRmdir = gracefulFs.rmdir;
+  const lockPath = `${store.pathFor(workspace)}.lock`;
+  let injectedFailure = false;
 
   try {
     const initial = await TaskCoordinator.load(workspace, store);
@@ -343,22 +348,68 @@ test("rejects a committed save when release leaves the lock behind and cleans it
     assert.ok(expected);
     const next = { ...expected, updatedAt: "2026-08-01T00:00:01.000Z" };
 
-    properLockfile.lock = async (path, options) => {
-      await originalLock(path, options);
-      return async () => {
-        throw new Error("lock release failed and lock remains");
-      };
+    gracefulFs.rmdir = (path, callback) => {
+      if (path === lockPath && !injectedFailure) {
+        injectedFailure = true;
+        const error = Object.assign(new Error("injected lock-directory removal failure"), { code: "EACCES" });
+        queueMicrotask(() => callback(error));
+        return;
+      }
+      originalRmdir.call(gracefulFs, path, callback);
     };
 
-    await assert.rejects(store.save(next, expected), /lock release failed and lock remains/);
+    await assert.rejects(store.save(next, expected), /injected lock-directory removal failure/);
+    assert.equal(injectedFailure, true);
     assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), false);
 
-    properLockfile.lock = originalLock;
+    gracefulFs.rmdir = originalRmdir;
     const rolledBack = await store.load(workspace);
     assert.deepEqual(rolledBack, expected);
     await store.save({ ...expected, updatedAt: "2026-08-01T00:00:02.000Z" }, rolledBack);
   } finally {
+    gracefulFs.rmdir = originalRmdir;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("does not remove a replacement lock acquired after this save released its own lock", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-replacement-lock-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(join(root, "tasks"));
+  const properLockfile = createRequire(import.meta.url)("proper-lockfile") as {
+    lock(path: string, options: unknown): Promise<() => Promise<void>>;
+    check(path: string, options: unknown): Promise<boolean>;
+  };
+  const originalLock = properLockfile.lock;
+  let releaseReplacement: (() => Promise<void>) | undefined;
+
+  try {
+    const initial = await TaskCoordinator.load(workspace, store);
+    await initial.submitRequirements(completeDraft);
+    const expected = await store.load(workspace);
+    assert.ok(expected);
+    const next = { ...expected, updatedAt: "2026-08-01T00:00:03.000Z" };
+
+    properLockfile.lock = async (path, options) => {
+      const release = await originalLock(path, options);
+      return async () => {
+        await release();
+        releaseReplacement = await originalLock(path, options);
+        throw new Error("release hook failed after replacement lock acquisition");
+      };
+    };
+
+    await store.save(next, expected);
+    assert.ok(releaseReplacement);
+    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), true);
+    assert.deepEqual(await store.load(workspace), next);
+
+    await releaseReplacement();
+    releaseReplacement = undefined;
+    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), false);
+  } finally {
     properLockfile.lock = originalLock;
+    await releaseReplacement?.().catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
 });
