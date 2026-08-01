@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   type CreateAgentSessionRuntimeFactory,
@@ -31,13 +32,10 @@ const ACTIVE_TOOLS = [
 
 const SAKURA_EXTENSION_PATH = "<inline:sakura-workflow>";
 const SAKURA_EXTENSION_TOOLS = new Set(["inspect_project", "submit_requirements"]);
+const SAKURA_THEMES_PATH = fileURLToPath(new URL("../../themes", import.meta.url));
 
 export async function createSakuraRuntime(workspace: string, coordinator: TaskCoordinator) {
   const workspacePath = await canonicalWorkspace(workspace);
-  const extension: InlineExtension = {
-    name: "sakura-workflow",
-    factory: createSakuraExtension(workspacePath, coordinator),
-  };
 
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({
     cwd,
@@ -53,6 +51,18 @@ export async function createSakuraRuntime(workspace: string, coordinator: TaskCo
     }
 
     const settingsManager = SettingsManager.create(workspacePath, agentDir, { projectTrusted: false });
+    const extension: InlineExtension = {
+      name: "sakura-workflow",
+      factory: createSakuraExtension(workspacePath, coordinator, {
+        persistThemeSettings: async () => {
+          await settingsManager.flush();
+          const errors = settingsManager.drainErrors();
+          if (errors.length > 0) {
+            throw new Error(errors.map(({ error }) => error.message).join("; "));
+          }
+        },
+      }),
+    };
     const services = await createAgentSessionServices({
       cwd: workspacePath,
       agentDir,
@@ -61,7 +71,9 @@ export async function createSakuraRuntime(workspace: string, coordinator: TaskCo
         noExtensions: true,
         noSkills: true,
         noPromptTemplates: true,
+        noThemes: true,
         noContextFiles: true,
+        additionalThemePaths: [SAKURA_THEMES_PATH],
         systemPromptOverride: () => SAKURA_SYSTEM_PROMPT,
         appendSystemPromptOverride: () => [],
         extensionFactories: [extension],

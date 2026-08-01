@@ -346,7 +346,7 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
 
   try {
     assert.deepEqual(harness.tools.sort(), ["inspect_project", "submit_requirements"]);
-    assert.deepEqual(harness.commands, ["sakura-status"]);
+    assert.deepEqual(harness.commands, ["sakura-status", "theme"]);
 
     const input = harness.handlers.get("input") as ((event: { text: string; images?: typeof images; source: "interactive" | "rpc" | "extension" }) => Promise<{ action: string; images?: typeof images }>);
     assert.deepEqual(await input({ text: "确认 FEATURE-1", images, source: "interactive" }), {
@@ -1217,7 +1217,7 @@ function createExtensionHarnessWithCoordinator(
     beginBashMutation: async () => undefined,
     completeBashMutation: async () => undefined,
     ...coordinatorOverrides,
-  } as never)(pi);
+  } as never, { persistThemeSettings: async () => undefined })(pi);
   return { handlers, tools, commands };
 }
 
@@ -1235,6 +1235,6 @@ function createExtensionHarnessForCoordinator(
       handlers.set(event, handler);
     },
   } as unknown as ExtensionAPI;
-  createSakuraExtension(workspace, coordinator)(pi);
+  createSakuraExtension(workspace, coordinator, { persistThemeSettings: async () => undefined })(pi);
   return { handlers, tools, commands };
 }

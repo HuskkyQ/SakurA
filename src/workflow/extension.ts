@@ -14,10 +14,37 @@ import { sanitizeText } from "./task-store.js";
 
 const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|FEATURE|NFR)-\d+))+)/u;
 const PATH_TOOLS = new Set(["read", "edit", "write", "grep", "find", "ls"]);
+const SAKURA_THEME_NAMES = [
+  "Sakura Blossom",
+  "Ink & Wash",
+  "Midnight Terminal",
+  "Cobalt Grid",
+  "Copper Workshop",
+  "Paper Library",
+  "Moss Garden",
+  "Neon Arcade",
+  "Desert Dusk",
+  "Arctic Glass",
+  "Mono Brutalist",
+  "Vintage Cassette",
+  "Lunar Violet",
+  "Oceanic",
+  "Bauhaus Signal",
+  "Soft Lavender",
+  "Campfire CLI",
+  "Solarized Lab",
+  "Rose Noir",
+  "Celadon Zen",
+];
+
+interface SakuraExtensionOptions {
+  persistThemeSettings(): Promise<void>;
+}
 
 export function createSakuraExtension(
   workspace: string,
   coordinator: TaskCoordinator,
+  options: SakuraExtensionOptions,
 ): ExtensionFactory {
   const workspacePath = resolve(workspace);
   const workspaceRealPath = realpath(workspacePath).catch(() => undefined);
@@ -41,6 +68,32 @@ export function createSakuraExtension(
         ];
         if (state.requirements) lines.push("", renderRequirements(state.requirements));
         ctx.ui.notify(lines.join("\n"), "info");
+      },
+    });
+
+    pi.registerCommand("theme", {
+      description: "Choose a built-in Sakura theme",
+      handler: async (_args, ctx) => {
+        const selected = await ctx.ui.select("Choose a Sakura theme", SAKURA_THEME_NAMES);
+        if (!selected) return;
+        if (!SAKURA_THEME_NAMES.includes(selected)) {
+          ctx.ui.notify("Theme selection is not a built-in Sakura theme.", "error");
+          return;
+        }
+
+        const result = ctx.ui.setTheme(selected);
+        if (!result.success) {
+          ctx.ui.notify(`Failed to change theme: ${result.error ?? "unknown error"}`, "error");
+          return;
+        }
+
+        try {
+          await options.persistThemeSettings();
+          ctx.ui.notify(`Theme changed to ${selected}.`, "info");
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          ctx.ui.notify(`Theme changed for this session but could not be saved: ${message}`, "error");
+        }
       },
     });
 
