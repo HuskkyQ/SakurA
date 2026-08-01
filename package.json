@@ -7,9 +7,15 @@
   "bin": {
     "sakura": "./bin/sakura.js"
   },
+  "files": [
+    "bin",
+    "dist",
+    "themes"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json --noEmit",
+    "prepack": "pnpm build",
     "start": "pnpm build && node bin/sakura.js",
     "test": "node --import tsx --test test/*.test.ts"
   },
