@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sakura CLI · 20 套终端主题预览</title>
+  <style>
+    :root { --bg:#130f12; --panel:#1d171b; --panel2:#241c21; --text:#f6e7ed; --muted:#b18b99; --accent:#ec7d9b; --ok:#74b7a4; --warn:#e4b45e; --danger:#e66e68; --line:#ffffff18; --shadow:#0008; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; color:var(--text); background:radial-gradient(circle at 80% 0%, color-mix(in srgb,var(--accent) 15%,transparent), transparent 36%), var(--bg); font-family:"Avenir Next","PingFang SC",sans-serif; transition:background .25s,color .25s; }
+    .page { width:min(1480px,calc(100% - 40px)); margin:auto; padding:32px 0 58px; }
+    header { display:flex; justify-content:space-between; align-items:end; gap:30px; margin-bottom:24px; }
+    .kicker { margin:0 0 10px; color:var(--accent); font:700 11px "SF Mono",monospace; letter-spacing:.2em; text-transform:uppercase; }
+    h1 { margin:0; font:500 clamp(34px,5vw,70px)/.94 "Iowan Old Style","Songti SC",serif; letter-spacing:-.05em; }
+    .lede { max-width:450px; margin:0; color:var(--muted); font-size:13px; line-height:1.7; }
+    .layout { display:grid; grid-template-columns:minmax(0,1fr) 530px; gap:18px; align-items:start; }
+    .choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+    .choice { min-height:110px; padding:12px; border:1px solid var(--line); border-radius:8px; color:var(--text); background:color-mix(in srgb,var(--panel) 92%,var(--accent)); text-align:left; cursor:pointer; transition:.2s ease; }
+    .choice:hover,.choice.active { border-color:var(--accent); transform:translateY(-3px); box-shadow:0 10px 22px var(--shadow); }
+    .choice-no { color:var(--muted); font:10px "SF Mono",monospace; }
+    .choice-name { margin:19px 0 8px; font:600 14px/1.05 "Iowan Old Style","PingFang SC",serif; }
+    .swatches { display:flex; gap:4px; }
+    .swatches i { width:22px; height:5px; border-radius:10px; background:var(--sw1); }
+    .swatches i:nth-child(2) { background:var(--sw2); }.swatches i:nth-child(3) { background:var(--sw3); }
+    .terminal { position:sticky; top:18px; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 24px 55px var(--shadow); }
+    .chrome { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); background:var(--panel2); }
+    .dots { display:flex; gap:6px; }.dots i { width:9px; height:9px; border-radius:50%; background:var(--danger); }.dots i:nth-child(2){background:var(--warn)}.dots i:nth-child(3){background:var(--ok)}
+    .titlebar { color:var(--muted); font:10px "SF Mono",monospace; letter-spacing:.1em; }
+    .screen { min-height:515px; padding:20px 20px 14px; font:12px/1.7 "SF Mono","Menlo",monospace; background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 4%,transparent),transparent 45%),var(--bg); }
+    .line { white-space:pre-wrap; }.dim { color:var(--muted); }.accent { color:var(--accent); }.ok { color:var(--ok); }.warn { color:var(--warn); }.danger { color:var(--danger); }.strong { color:var(--text); font-weight:700; }
+    .rule { height:1px; margin:15px 0; background:var(--line); }.prompt { color:var(--accent); }.cursor { display:inline-block; width:7px; height:15px; margin-left:2px; vertical-align:-3px; background:var(--accent); animation:blink 1.05s steps(1) infinite; }
+    @keyframes blink { 50% { opacity:0; } }
+    .footer { display:flex; justify-content:space-between; gap:14px; padding:12px 16px; border-top:1px solid var(--line); color:var(--muted); font:10px "SF Mono",monospace; }
+    .footer b { color:var(--accent); font-weight:500; }
+    @media(max-width:1050px){.layout{grid-template-columns:1fr}.terminal{position:relative;top:auto}.choices{grid-template-columns:repeat(5,1fr)}}
+    @media(max-width:680px){.page{width:min(100% - 24px,600px);padding-top:22px}header{display:block}.lede{margin-top:18px}.choices{grid-template-columns:repeat(2,1fr)}.screen{min-height:460px;padding:15px;font-size:11px}}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header><div><p class="kicker">SAKURA / CLI THEME BOARD</p><h1>这次看真正的<br>终端气质。</h1></div><p class="lede">点击左侧主题，右侧会模拟 Sakura 在终端中的启动、项目扫描、需求确认和交互提示。这里只是视觉预览，不会修改当前 CLI。</p></header>
+    <section class="layout">
+      <div class="choices" id="choices" aria-label="CLI 主题选择"></div>
+      <section class="terminal" aria-live="polite"><div class="chrome"><span class="dots"><i></i><i></i><i></i></span><span class="titlebar" id="titlebar">sakura · terminal</span><span class="titlebar">⌁ 80×24</span></div><div class="screen"><div class="line"><span class="dim">~/ai-tasks/demo</span> <span class="prompt">$</span> <span class="strong">sakura</span></div><div class="line dim">Sakura Coding Agent v0.1.0 · local session</div><div class="rule"></div><div class="line"><span class="accent">✿</span> <span class="strong">Sakura</span> 已连接。先理解项目，再确认需求。</div><div class="line"><span class="prompt">→</span> <span class="strong">inspect_project</span> <span class="dim">depth=3 entries=80</span></div><div class="line ok">✓ workspace verified: ~/ai-tasks/demo</div><div class="line dim">  ├─ src/</div><div class="line dim">  │  ├─ main.ts</div><div class="line dim">  │  └─ workflow/</div><div class="line dim">  └─ package.json</div><div class="rule"></div><div class="line"><span class="prompt">sakura</span> <span class="dim">›</span> 这是一份什么需求？</div><div class="line">  <span class="warn">BUG-001</span> 登录按钮点击后没有反馈</div><div class="line">  <span class="accent">FEATURE-002</span> 增加加载状态</div><div class="line dim">  仍有 1 个问题需要确认：错误发生在哪些浏览器？</div><div class="rule"></div><div class="line"><span class="ok">●</span> 等待用户确认。修改工具当前被门禁保护。</div><div class="line"><span class="prompt">sakura</span> <span class="dim">›</span> <span class="cursor"></span></div></div><div class="footer"><span>theme: <b id="theme-name">Sakura Blossom</b></span><span>/settings · /sakura-status · <b>READY</b></span></div></section>
+    </section>
+  </main>
+  <script>
+    const themes = [
+      ['Sakura Blossom','#130f12','#1d171b','#ec7d9b','#74b7a4'],['Ink & Wash','#182022','#202b2e','#c96b4b','#8fae9e'],['Midnight Terminal','#0a1411','#10211a','#72e0a2','#ffd166'],['Cobalt Grid','#0c1a31','#142746','#4d8df7','#e97952'],['Copper Workshop','#1e1512','#30221b','#bd5b37','#d7a646'],['Paper Library','#282318','#3c3020','#d7a646','#8eaa72'],['Moss Garden','#101a14','#1c2b21','#7ebc73','#df855d'],['Neon Arcade','#120b25','#21123b','#ff4fd8','#69f7ef'],['Desert Dusk','#241511','#3b2119','#df8054','#a7bf74'],['Arctic Glass','#071a25','#102c3a','#39b9d4','#ff9e80'],['Mono Brutalist','#101010','#222','#e9c442','#e24b3d'],['Vintage Cassette','#211613','#35211e','#b94d3a','#d29b47'],['Lunar Violet','#110e1c','#211b32','#9b83e7','#e8b96b'],['Oceanic','#071c1b','#123a38','#29a69c','#f1815b'],['Bauhaus Signal','#171c35','#29315c','#e6533d','#f2bd32'],['Soft Lavender','#1b1320','#2c1e32','#c77da8','#83b89b'],['Campfire CLI','#171a13','#2b3021','#c5a75a','#88ac68'],['Solarized Lab','#162126','#26363b','#d36b4b','#84a59d'],['Rose Noir','#1b0e15','#321722','#df6981','#e6bf74'],['Celadon Zen','#101b17','#1b2b23','#8eb9a2','#d89069']
+    ];
+    const root = document.documentElement, choices = document.querySelector('#choices'), name = document.querySelector('#theme-name'), title = document.querySelector('#titlebar');
+    const vars = ['--bg','--panel','--accent','--ok'];
+    themes.forEach((theme, index) => {
+      const [label, bg, panel, accent, ok] = theme;
+      const card = document.createElement('button');
+      card.className = 'choice' + (index === 0 ? ' active' : '');
+      card.style.setProperty('--sw1', accent);
+      card.style.setProperty('--sw2', bg);
+      card.style.setProperty('--sw3', ok);
+      card.innerHTML = `<span class="choice-no">${String(index + 1).padStart(2, '0')} / CLI</span><h2 class="choice-name">${label}</h2><span class="swatches"><i></i><i></i><i></i></span>`;
+      card.addEventListener('click', () => {
+        themes.forEach((_, i) => choices.children[i].classList.toggle('active', i === index));
+        [bg, panel, accent, ok].forEach((value, i) => root.style.setProperty(vars[i], value));
+        name.textContent = label;
+        title.textContent = `sakura · ${label.toLowerCase()}`;
+      });
+      choices.append(card);
+    });
+    </script>
+</body>
+</html>
