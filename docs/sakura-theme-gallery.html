@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sakura · 20 个主题方向</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #111;
+      color: #eee;
+      font-family: "Avenir Next", "PingFang SC", sans-serif;
+    }
+    button { font: inherit; }
+    .page { max-width: 1500px; margin: 0 auto; padding: 34px 28px 70px; }
+    .masthead { display: flex; justify-content: space-between; gap: 28px; align-items: end; margin-bottom: 34px; }
+    .eyebrow { margin: 0 0 10px; color: #a6a6a6; font: 700 11px/1.2 "SF Mono", monospace; letter-spacing: .22em; text-transform: uppercase; }
+    h1 { margin: 0; max-width: 760px; font: 500 clamp(34px, 5vw, 72px)/.96 "Iowan Old Style", "Songti SC", serif; letter-spacing: -.045em; }
+    .intro { max-width: 430px; margin: 0; color: #aaa; font-size: 14px; line-height: 1.7; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 430px); gap: 22px; align-items: start; }
+    .gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .theme-card {
+      position: relative; min-height: 152px; padding: 15px; border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+      border-radius: var(--radius); overflow: hidden; cursor: pointer; text-align: left; color: var(--ink);
+      background: var(--paper); box-shadow: var(--shadow); transition: transform .24s ease, box-shadow .24s ease, border-color .24s ease;
+    }
+    .theme-card:hover, .theme-card[aria-pressed="true"] { transform: translateY(-5px); box-shadow: var(--shadow-hover); border-color: var(--accent); }
+    .theme-card::after { content: ""; position: absolute; width: 88px; height: 88px; right: -21px; bottom: -25px; border-radius: 50%; background: var(--accent); opacity: .28; }
+    .theme-no { color: var(--muted); font: 700 10px "SF Mono", monospace; letter-spacing: .16em; }
+    .theme-name { margin: 27px 0 4px; font: 600 18px/1.05 var(--display); letter-spacing: -.025em; }
+    .theme-note { margin: 0; max-width: 150px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+    .swatches { display: flex; gap: 4px; margin-top: 15px; }
+    .swatches i { width: 18px; height: 5px; display: block; border-radius: 99px; background: var(--accent); }
+    .swatches i:nth-child(2) { background: var(--ink); opacity: .7; }
+    .swatches i:nth-child(3) { background: var(--signal); }
+    .preview {
+      position: sticky; top: 18px; min-height: 630px; padding: 14px; overflow: hidden;
+      color: var(--ink); background: var(--paper); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+      border-radius: calc(var(--radius) + 8px); box-shadow: var(--shadow);
+    }
+    .preview-top { display: flex; align-items: center; justify-content: space-between; padding: 5px 4px 16px; }
+    .brand { display: flex; align-items: center; gap: 9px; font: 700 14px var(--display); }
+    .brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; color: var(--paper); background: var(--ink); font: 600 14px "Iowan Old Style", serif; }
+    .status { display: flex; align-items: center; gap: 6px; color: var(--muted); font: 10px "SF Mono", monospace; }
+    .status b { width: 6px; height: 6px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 15%, transparent); }
+    .thread { min-height: 468px; padding: 18px; border: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); border-radius: calc(var(--radius) - 2px); background: color-mix(in srgb, var(--paper) 78%, var(--accent)); }
+    .thread-label { margin: 0 0 24px; color: var(--muted); font: 10px "SF Mono", monospace; letter-spacing: .13em; text-transform: uppercase; }
+    .message { max-width: 93%; margin-bottom: 18px; }
+    .message.user { margin-left: auto; }
+    .bubble { padding: 13px 15px; border-radius: var(--bubble); background: var(--bubble-bg); color: var(--bubble-ink); font-size: 13px; line-height: 1.6; box-shadow: var(--bubble-shadow); }
+    .message.user .bubble { background: var(--accent); color: var(--paper); }
+    .message small { display: block; margin: 6px 3px 0; color: var(--muted); font: 10px "SF Mono", monospace; }
+    .composer { display: flex; gap: 8px; margin-top: 12px; padding: 8px; border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: var(--radius); background: var(--input); }
+    .composer input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: 12px; }
+    .composer button { border: 0; border-radius: calc(var(--radius) - 5px); padding: 8px 11px; color: var(--paper); background: var(--ink); cursor: pointer; font-size: 11px; }
+    .preview-caption { display: flex; justify-content: space-between; gap: 12px; padding: 14px 3px 0; color: var(--muted); font-size: 11px; }
+    .preview-caption strong { color: var(--ink); font: 600 14px var(--display); }
+    .theme-1 { --paper:#fff8f5; --ink:#382b36; --muted:#a27687; --accent:#ec7d9b; --signal:#74b7a4; --input:#fff; --bubble-bg:#f3e2e6; --bubble-ink:#382b36; --bubble-shadow:0 8px 22px #e9bbc744; --radius:22px; --bubble:17px 17px 4px 17px; --display:"Iowan Old Style", "Songti SC", serif; --shadow:0 12px 30px #5b273512; --shadow-hover:0 18px 38px #5b273525; }
+    .theme-2 { --paper:#ece9df; --ink:#202b2e; --muted:#657276; --accent:#c96b4b; --signal:#5f8b7c; --input:#f9f7f0; --bubble-bg:#d8ddd4; --bubble-ink:#202b2e; --bubble-shadow:none; --radius:4px; --bubble:2px; --display:"Iowan Old Style", serif; --shadow:4px 4px 0 #202b2e22; --shadow-hover:8px 8px 0 #202b2e30; }
+    .theme-3 { --paper:#111919; --ink:#d9f6df; --muted:#6c9a82; --accent:#72e0a2; --signal:#ffd166; --input:#162320; --bubble-bg:#1b3027; --bubble-ink:#d9f6df; --bubble-shadow:0 0 25px #72e0a220; --radius:8px; --bubble:4px; --display:"SF Mono", monospace; --shadow:0 0 0 1px #72e0a244, 0 12px 30px #0008; --shadow-hover:0 0 0 1px #72e0a2, 0 16px 40px #000a; }
+    .theme-4 { --paper:#e7f0ff; --ink:#102b52; --muted:#6d82a3; --accent:#2f68c9; --signal:#e97952; --input:#f6f9ff; --bubble-bg:#cbdcf8; --bubble-ink:#102b52; --bubble-shadow:0 12px 24px #2f68c922; --radius:14px; --bubble:14px; --display:"Avenir Next", sans-serif; --shadow:0 10px 25px #12315b18; --shadow-hover:0 16px 34px #12315b2c; }
+    .theme-5 { --paper:#f0e8dc; --ink:#2d2724; --muted:#8c7160; --accent:#bd5b37; --signal:#6b8e6d; --input:#f8f1e8; --bubble-bg:#e0c6b4; --bubble-ink:#2d2724; --bubble-shadow:4px 5px 0 #2d272422; --radius:3px; --bubble:3px; --display:"Courier New", monospace; --shadow:5px 5px 0 #2d272422; --shadow-hover:9px 9px 0 #2d272433; }
+    .theme-6 { --paper:#fbf4df; --ink:#3b342a; --muted:#958873; --accent:#d7a646; --signal:#8eaa72; --input:#fffaf0; --bubble-bg:#eee2bb; --bubble-ink:#3b342a; --bubble-shadow:0 8px 20px #8a6e2822; --radius:13px; --bubble:13px; --display:"Iowan Old Style", serif; --shadow:0 12px 28px #76541c18; --shadow-hover:0 18px 36px #76541c2b; }
+    .theme-7 { --paper:#eaf1e7; --ink:#21372e; --muted:#708478; --accent:#6f9c69; --signal:#d98554; --input:#f6faf4; --bubble-bg:#d5e5d0; --bubble-ink:#21372e; --bubble-shadow:0 9px 22px #3c6d3322; --radius:20px; --bubble:18px 18px 5px 18px; --display:"Avenir Next", sans-serif; --shadow:0 12px 30px #2c4a2b19; --shadow-hover:0 18px 38px #2c4a2b2c; }
+    .theme-8 { --paper:#17132d; --ink:#f8eaff; --muted:#9d8fb7; --accent:#ff4fd8; --signal:#69f7ef; --input:#211a3d; --bubble-bg:#30245a; --bubble-ink:#f8eaff; --bubble-shadow:0 0 22px #ff4fd844; --radius:2px; --bubble:2px; --display:"SF Mono", monospace; --shadow:0 0 0 1px #ff4fd866, 0 0 28px #ff4fd822; --shadow-hover:0 0 0 1px #69f7ef, 0 0 40px #ff4fd855; }
+    .theme-9 { --paper:#2b1c18; --ink:#f7dbb4; --muted:#b99872; --accent:#df8054; --signal:#a7bf74; --input:#38251e; --bubble-bg:#513226; --bubble-ink:#f7dbb4; --bubble-shadow:0 10px 20px #0005; --radius:10px; --bubble:10px; --display:"Iowan Old Style", serif; --shadow:0 12px 28px #0005; --shadow-hover:0 18px 38px #0008; }
+    .theme-10 { --paper:#eafaff; --ink:#16364a; --muted:#6d96a8; --accent:#39b9d4; --signal:#ff9e80; --input:#f7fdff; --bubble-bg:#ccecf4; --bubble-ink:#16364a; --bubble-shadow:0 10px 25px #279ab522; --radius:18px; --bubble:18px; --display:"Avenir Next", sans-serif; --shadow:0 13px 32px #1a638218; --shadow-hover:0 20px 42px #1a638230; }
+    .theme-11 { --paper:#f2f0e8; --ink:#161616; --muted:#646464; --accent:#e9c442; --signal:#e24b3d; --input:#fff; --bubble-bg:#dedbd0; --bubble-ink:#161616; --bubble-shadow:5px 5px 0 #161616; --radius:0; --bubble:0; --display:"Arial Narrow", sans-serif; --shadow:5px 5px 0 #161616; --shadow-hover:9px 9px 0 #161616; }
+    .theme-12 { --paper:#e6d6bf; --ink:#3b2722; --muted:#87685d; --accent:#b94d3a; --signal:#d29b47; --input:#f2e7d6; --bubble-bg:#cfb396; --bubble-ink:#3b2722; --bubble-shadow:inset 0 0 0 1px #3b272233; --radius:9px; --bubble:9px; --display:"Courier New", monospace; --shadow:0 9px 20px #5a332322; --shadow-hover:0 15px 30px #5a332344; }
+    .theme-13 { --paper:#151321; --ink:#e8e0ff; --muted:#8f87ad; --accent:#9b83e7; --signal:#e8b96b; --input:#201d32; --bubble-bg:#2c2745; --bubble-ink:#e8e0ff; --bubble-shadow:0 11px 25px #0008; --radius:14px; --bubble:14px; --display:"Iowan Old Style", serif; --shadow:0 15px 32px #0007; --shadow-hover:0 21px 45px #000a; }
+    .theme-14 { --paper:#dff6f0; --ink:#123b3a; --muted:#60918b; --accent:#29a69c; --signal:#f1815b; --input:#f5fffc; --bubble-bg:#c0e8df; --bubble-ink:#123b3a; --bubble-shadow:0 9px 22px #197a6f25; --radius:22px; --bubble:20px 20px 4px 20px; --display:"Avenir Next", sans-serif; --shadow:0 13px 30px #1e6a631c; --shadow-hover:0 18px 40px #1e6a6330; }
+    .theme-15 { --paper:#f6eed2; --ink:#1e2e5c; --muted:#8a826d; --accent:#e6533d; --signal:#f2bd32; --input:#fffaf0; --bubble-bg:#e5d7a5; --bubble-ink:#1e2e5c; --bubble-shadow:4px 4px 0 #1e2e5c; --radius:0; --bubble:0; --display:"Arial Narrow", sans-serif; --shadow:6px 6px 0 #1e2e5c22; --shadow-hover:10px 10px 0 #1e2e5c33; }
+    .theme-16 { --paper:#f4eff9; --ink:#34283e; --muted:#9685a5; --accent:#c77da8; --signal:#83b89b; --input:#fffaff; --bubble-bg:#e7d8e9; --bubble-ink:#34283e; --bubble-shadow:0 10px 25px #885b9b20; --radius:24px; --bubble:24px; --display:"Iowan Old Style", serif; --shadow:0 14px 33px #5d3a6a16; --shadow-hover:0 20px 42px #5d3a6a2b; }
+    .theme-17 { --paper:#22251e; --ink:#f3e6bf; --muted:#a99d76; --accent:#c5a75a; --signal:#88ac68; --input:#2d3028; --bubble-bg:#3b3e30; --bubble-ink:#f3e6bf; --bubble-shadow:0 7px 0 #10120e; --radius:7px; --bubble:7px; --display:"Courier New", monospace; --shadow:0 10px 0 #10120e88; --shadow-hover:0 14px 0 #10120e; }
+    .theme-18 { --paper:#f1f0e8; --ink:#263238; --muted:#738184; --accent:#d36b4b; --signal:#84a59d; --input:#fbfbf6; --bubble-bg:#dbe6e2; --bubble-ink:#263238; --bubble-shadow:0 9px 18px #53666b20; --radius:5px; --bubble:5px; --display:"SF Mono", monospace; --shadow:0 10px 25px #36485017; --shadow-hover:0 17px 36px #3648502b; }
+    .theme-19 { --paper:#24191f; --ink:#f7e4e7; --muted:#b08a94; --accent:#df6981; --signal:#e6bf74; --input:#322127; --bubble-bg:#4a2a35; --bubble-ink:#f7e4e7; --bubble-shadow:0 0 0 1px #df698144, 0 12px 22px #0005; --radius:11px; --bubble:11px; --display:"Iowan Old Style", serif; --shadow:0 13px 29px #0006; --shadow-hover:0 20px 42px #0009; }
+    .theme-20 { --paper:#edf3ea; --ink:#294037; --muted:#799084; --accent:#8eb9a2; --signal:#d89069; --input:#fbfffa; --bubble-bg:#d7e8dc; --bubble-ink:#294037; --bubble-shadow:0 9px 22px #496f581c; --radius:16px; --bubble:16px; --display:"Iowan Old Style", serif; --shadow:0 13px 31px #385b4617; --shadow-hover:0 20px 42px #385b4629; }
+    @media (max-width: 1100px) { .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 850px) { .layout { grid-template-columns: 1fr; } .preview { position: relative; top: auto; } .gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    @media (max-width: 620px) { .page { padding: 24px 15px 50px; } .masthead { display: block; } .intro { margin-top: 18px; } .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="masthead">
+      <div>
+        <p class="eyebrow">Sakura / visual direction board</p>
+        <h1>给一个 Coding Agent，<br>挑一种气质。</h1>
+      </div>
+      <p class="intro">20 个不改变 Agent 能力的主题方向。点击卡片切换右侧预览，先选气质，再决定组件细节。</p>
+    </header>
+    <section class="layout">
+      <div class="gallery" aria-label="20 个 Sakura 主题">
+        <button class="theme-card theme-1" aria-pressed="true" data-theme="theme-1" data-title="Sakura Blossom" data-subtitle="温柔、清醒、带一点春天的工作台"><span class="theme-no">01 / BLOSSOM</span><h2 class="theme-name">Sakura Blossom</h2><p class="theme-note">淡樱与深莓，温柔但不软弱。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-2" aria-pressed="false" data-theme="theme-2" data-title="Ink & Wash" data-subtitle="像一本耐用的工程笔记"><span class="theme-no">02 / INK</span><h2 class="theme-name">Ink & Wash</h2><p class="theme-note">宣纸、墨色、印章红。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-3" aria-pressed="false" data-theme="theme-3" data-title="Midnight Terminal" data-subtitle="夜间写代码，光只落在重要的地方"><span class="theme-no">03 / TERMINAL</span><h2 class="theme-name">Midnight Terminal</h2><p class="theme-note">终端绿，低调的荧光。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-4" aria-pressed="false" data-theme="theme-4" data-title="Cobalt Grid" data-subtitle="冷静、清晰、适合长时间工作"><span class="theme-no">04 / COBALT</span><h2 class="theme-name">Cobalt Grid</h2><p class="theme-note">钴蓝、冰白、珊瑚提示。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-5" aria-pressed="false" data-theme="theme-5" data-title="Copper Workshop" data-subtitle="像一张沾过焊锡的工作台"><span class="theme-no">05 / WORKSHOP</span><h2 class="theme-name">Copper Workshop</h2><p class="theme-note">铜锈、棕纸、机械字。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-6" aria-pressed="false" data-theme="theme-6" data-title="Paper Library" data-subtitle="把复杂项目整理成一页一页的索引"><span class="theme-no">06 / LIBRARY</span><h2 class="theme-name">Paper Library</h2><p class="theme-note">旧书页与琥珀标签。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-7" aria-pressed="false" data-theme="theme-7" data-title="Moss Garden" data-subtitle="适合慢慢理解一个陌生项目"><span class="theme-no">07 / GARDEN</span><h2 class="theme-name">Moss Garden</h2><p class="theme-note">苔藓绿，低对比的呼吸感。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-8" aria-pressed="false" data-theme="theme-8" data-title="Neon Arcade" data-subtitle="让每个工具调用都像一次升级"><span class="theme-no">08 / ARCADE</span><h2 class="theme-name">Neon Arcade</h2><p class="theme-note">紫黑底，青粉霓虹。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-9" aria-pressed="false" data-theme="theme-9" data-title="Desert Dusk" data-subtitle="热、慢、可靠，像日落后的终端"><span class="theme-no">09 / DUSK</span><h2 class="theme-name">Desert Dusk</h2><p class="theme-note">沙漠橙和深夜棕。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-10" aria-pressed="false" data-theme="theme-10" data-title="Arctic Glass" data-subtitle="把噪音冻住，只留下结构"><span class="theme-no">10 / ARCTIC</span><h2 class="theme-name">Arctic Glass</h2><p class="theme-note">冰蓝、透明、微妙阴影。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-11" aria-pressed="false" data-theme="theme-11" data-title="Mono Brutalist" data-subtitle="没有装饰，只有行动和结果"><span class="theme-no">11 / BRUTAL</span><h2 class="theme-name">Mono Brutalist</h2><p class="theme-note">黑、白、黄，硬边框。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-12" aria-pressed="false" data-theme="theme-12" data-title="Vintage Cassette" data-subtitle="像一台保存着旧项目声音的录音机"><span class="theme-no">12 / CASSETTE</span><h2 class="theme-name">Vintage Cassette</h2><p class="theme-note">磁带棕，复古红，颗粒感。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-13" aria-pressed="false" data-theme="theme-13" data-title="Lunar Violet" data-subtitle="适合深夜拆解复杂问题"><span class="theme-no">13 / LUNAR</span><h2 class="theme-name">Lunar Violet</h2><p class="theme-note">月影紫，低饱和高深度。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-14" aria-pressed="false" data-theme="theme-14" data-title="Oceanic" data-subtitle="让任务流动起来，但不失方向"><span class="theme-no">14 / OCEAN</span><h2 class="theme-name">Oceanic</h2><p class="theme-note">海沫青，珊瑚色提示。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-15" aria-pressed="false" data-theme="theme-15" data-title="Bauhaus Signal" data-subtitle="把需求拆成清楚的几何块"><span class="theme-no">15 / BAUHAUS</span><h2 class="theme-name">Bauhaus Signal</h2><p class="theme-note">原色、方块、行动导向。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-16" aria-pressed="false" data-theme="theme-16" data-title="Soft Lavender" data-subtitle="适合需求澄清与温和的协作反馈"><span class="theme-no">16 / LAVENDER</span><h2 class="theme-name">Soft Lavender</h2><p class="theme-note">薰衣草紫，圆润留白。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-17" aria-pressed="false" data-theme="theme-17" data-title="Campfire CLI" data-subtitle="像围着篝火一起修一个小 bug"><span class="theme-no">17 / CAMPFIRE</span><h2 class="theme-name">Campfire CLI</h2><p class="theme-note">深林、火光、等宽字。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-18" aria-pressed="false" data-theme="theme-18" data-title="Solarized Lab" data-subtitle="一间安静、准确、长期可用的实验室"><span class="theme-no">18 / LAB</span><h2 class="theme-name">Solarized Lab</h2><p class="theme-note">雾灰、砖红、实验绿。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+        <button class="theme-card theme-19" aria-pressed="false" data-theme="theme-19" data-title="Rose Noir" data-subtitle="更成熟、更有戏剧张力的 Sakura"><span class="theme-no">19 / NOIR</span><h2 class="theme-name">Rose Noir</h2><p class="theme-note">黑莓底，玫瑰高光。</p><span class="swatches"><i></i><i></i><i></span></button>
+        <button class="theme-card theme-20" aria-pressed="false" data-theme="theme-20" data-title="Celadon Zen" data-subtitle="少一点噪音，多一点确定性"><span class="theme-no">20 / ZEN</span><h2 class="theme-name">Celadon Zen</h2><p class="theme-note">青瓷色，安静、耐看。</p><span class="swatches"><i></i><i></i><i></i></span></button>
+      </div>
+      <aside class="preview theme-1" id="preview" aria-live="polite">
+        <div class="preview-top"><div class="brand"><span class="brand-mark">S</span><span>Sakura</span></div><span class="status"><b></b> ready / 20</span></div>
+        <div class="thread">
+          <p class="thread-label">workspace / project-intake</p>
+          <div class="message"><div class="bubble">你好，我是 Sakura。先让我看看这个项目的结构，再一起确认你想改什么。</div><small>SAKURA · 09:41</small></div>
+          <div class="message user"><div class="bubble">先帮我判断这是 Bug 还是功能新增。</div><small>YOU · 09:42</small></div>
+          <div class="message"><div class="bubble">我会先拆成需求清单，并把不确定的地方列出来。确认前不会修改文件。</div><small>SAKURA · 09:42</small></div>
+        </div>
+        <div class="composer"><input aria-label="示例输入" value="输入需求，开始拆解…"><button type="button">发送 ↗</button></div>
+        <div class="preview-caption"><span>当前预览</span><strong id="preview-title">Sakura Blossom</strong></div>
+        <div class="preview-caption" style="padding-top:4px"><span id="preview-subtitle">温柔、清醒、带一点春天的工作台</span><span>点击左侧切换</span></div>
+      </aside>
+    </section>
+  </main>
+  <script>
+    const preview = document.querySelector('#preview');
+    const title = document.querySelector('#preview-title');
+    const subtitle = document.querySelector('#preview-subtitle');
+    document.querySelectorAll('.theme-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        preview.className = `preview ${card.dataset.theme}`;
+        title.textContent = card.dataset.title;
+        subtitle.textContent = card.dataset.subtitle;
+        document.querySelectorAll('.theme-card').forEach((item) => item.setAttribute('aria-pressed', String(item === card)));
+      });
+    });
+  </script>
+</body>
+</html>
