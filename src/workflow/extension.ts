@@ -169,15 +169,46 @@ export function createSakuraExtension(
   };
 }
 
-function sanitizeToolResultDetails(value: unknown): unknown {
+function sanitizeToolResultDetails(value: unknown, ancestors = new WeakSet<object>()): unknown {
   if (typeof value === "string") return sanitizeText(value);
-  if (Array.isArray(value)) return value.map(sanitizeToolResultDetails);
-  if (!isRecord(value)) return value;
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return value;
-  return Object.assign(Object.create(prototype) as Record<string, unknown>, Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, sanitizeToolResultDetails(entry)]),
-  ));
+  if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value !== "object") return null;
+  if (value instanceof Date || value instanceof Uint8Array) return value;
+  if (value instanceof URL) return sanitizeText(value.href);
+  if (ancestors.has(value)) return null;
+
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((entry) => sanitizeToolResultDetails(entry, ancestors));
+    }
+    if (value instanceof Error) {
+      const sanitized: Record<string, unknown> = {
+        name: sanitizeText(value.name),
+        message: sanitizeText(value.message),
+      };
+      if (value.cause !== undefined) sanitized.cause = sanitizeToolResultDetails(value.cause, ancestors);
+      return sanitized;
+    }
+    if (value instanceof Map) {
+      return [...value.entries()].map(([key, entry]) => [
+        sanitizeToolResultDetails(key, ancestors),
+        sanitizeToolResultDetails(entry, ancestors),
+      ]);
+    }
+    if (value instanceof Set) {
+      return [...value].map((entry) => sanitizeToolResultDetails(entry, ancestors));
+    }
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    return Object.assign(Object.create(prototype) as Record<string, unknown>, Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, sanitizeToolResultDetails(entry, ancestors)]),
+    ));
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 function isConfirmationInput(value: string): boolean {

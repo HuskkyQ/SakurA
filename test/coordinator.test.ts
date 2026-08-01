@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, rmdir, utimes } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -325,7 +325,49 @@ test("treats a matching committed state as saved when lock release fails after r
   }
 });
 
-test("rejects a committed save when release leaves the lock behind and cleans it for the next save", async () => {
+test("preserves the release error when committed-state confirmation cannot be read", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-release-confirmation-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const seedStore = new TaskStore(storeRoot);
+  const initial = (await TaskCoordinator.load(workspace, seedStore)).snapshot;
+  await seedStore.save(initial, undefined);
+  const expected = await seedStore.load(workspace);
+  assert.ok(expected);
+  const properLockfile = createRequire(import.meta.url)("proper-lockfile") as {
+    lock(path: string, options: unknown): Promise<() => Promise<void>>;
+  };
+  const originalLock = properLockfile.lock;
+  class ConfirmationFailingStore extends TaskStore {
+    private loadCount = 0;
+
+    override async load(targetWorkspace: string): Promise<TaskState | undefined> {
+      this.loadCount += 1;
+      if (this.loadCount === 2) throw new Error("confirmation read failed");
+      return super.load(targetWorkspace);
+    }
+  }
+
+  try {
+    properLockfile.lock = async (path, options) => {
+      const release = await originalLock(path, options);
+      return async () => {
+        await release();
+        throw new Error("original release failure");
+      };
+    };
+    const store = new ConfirmationFailingStore(storeRoot);
+    await assert.rejects(
+      store.save({ ...expected, updatedAt: "2026-08-01T00:00:04.000Z" }, expected),
+      /original release failure/,
+    );
+  } finally {
+    properLockfile.lock = originalLock;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("leaves a real failed-release lock for proper-lockfile stale recovery", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-residual-lock-"));
   const workspace = join(root, "workspace");
   const storeRoot = join(root, "tasks");
@@ -360,12 +402,14 @@ test("rejects a committed save when release leaves the lock behind and cleans it
 
     await assert.rejects(store.save(next, expected), /injected lock-directory removal failure/);
     assert.equal(injectedFailure, true);
-    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), false);
+    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), true);
+    assert.deepEqual(await store.load(workspace), next);
 
     gracefulFs.rmdir = originalRmdir;
-    const rolledBack = await store.load(workspace);
-    assert.deepEqual(rolledBack, expected);
-    await store.save({ ...expected, updatedAt: "2026-08-01T00:00:02.000Z" }, rolledBack);
+    const staleTime = new Date(Date.now() - 20_000);
+    await utimes(lockPath, staleTime, staleTime);
+    await store.save({ ...next, updatedAt: "2026-08-01T00:00:02.000Z" }, next);
+    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), false);
   } finally {
     gracefulFs.rmdir = originalRmdir;
     await rm(root, { recursive: true, force: true });
@@ -399,7 +443,7 @@ test("does not remove a replacement lock acquired after this save released its o
       };
     };
 
-    await store.save(next, expected);
+    await assert.rejects(store.save(next, expected), /release hook failed after replacement lock acquisition/);
     assert.ok(releaseReplacement);
     assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), true);
     assert.deepEqual(await store.load(workspace), next);
@@ -410,6 +454,44 @@ test("does not remove a replacement lock acquired after this save released its o
   } finally {
     properLockfile.lock = originalLock;
     await releaseReplacement?.().catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("releases a real acquired lock when post-acquire lock inspection fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-lock-inspection-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(join(root, "tasks"));
+  const properLockfile = createRequire(import.meta.url)("proper-lockfile") as {
+    lock(path: string, options: unknown): Promise<() => Promise<void>>;
+    check(path: string, options: unknown): Promise<boolean>;
+  };
+  const originalLock = properLockfile.lock;
+  let releaseCalled = false;
+  let emergencyRelease: (() => Promise<void>) | undefined;
+  const initialState = (await TaskCoordinator.load(workspace, store)).snapshot;
+
+  try {
+    properLockfile.lock = async (path, options) => {
+      const release = await originalLock(path, options);
+      emergencyRelease = release;
+      await rmdir(`${path}.lock`);
+      return async () => {
+        releaseCalled = true;
+        emergencyRelease = undefined;
+        await release();
+      };
+    };
+
+    await assert.rejects(store.save(initialState, undefined), /ENOENT|no such file/i);
+    assert.equal(releaseCalled, true);
+    assert.equal(await properLockfile.check(store.pathFor(workspace), { realpath: false }), false);
+
+    properLockfile.lock = originalLock;
+    await store.save(initialState, undefined);
+  } finally {
+    properLockfile.lock = originalLock;
+    await emergencyRelease?.().catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
 });

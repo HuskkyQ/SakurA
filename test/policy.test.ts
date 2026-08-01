@@ -940,6 +940,13 @@ test("ExtensionRunner recursively redacts tool-result details before they return
     nested: ["Bearer nested-secret-12345", { count: 2, ok: true, empty: null }],
     binary: new Uint8Array([1, 2, 3]),
     createdAt: new Date("2026-08-01T00:00:00.000Z"),
+    url: new URL("https://user:url-secret@example.com"),
+    error: new Error("API_KEY=error-secret-12345"),
+    map: new Map([["TOKEN=map-secret-12345", { count: 1 }]]),
+    set: new Set(["Bearer set-secret-12345", 2]),
+    unknown: Object.assign(Object.create({ custom: true }) as Record<string, unknown>, {
+      raw: "API_KEY=unknown-secret-12345",
+    }),
   };
 
   try {
@@ -958,13 +965,25 @@ test("ExtensionRunner recursively redacts tool-result details before they return
       nested: ["Bearer [REDACTED]", { count: 2, ok: true, empty: null }],
       binary: new Uint8Array([1, 2, 3]),
       createdAt: new Date("2026-08-01T00:00:00.000Z"),
+      url: "https://user:[REDACTED]@example.com/",
+      error: { name: "Error", message: "API_KEY=[REDACTED]" },
+      map: [["TOKEN=[REDACTED]", { count: 1 }]],
+      set: ["Bearer [REDACTED]", 2],
+      unknown: null,
     });
-    assert.deepEqual(details, {
-      raw: "API_KEY=runner-secret-12345",
-      nested: ["Bearer nested-secret-12345", { count: 2, ok: true, empty: null }],
-      binary: new Uint8Array([1, 2, 3]),
-      createdAt: new Date("2026-08-01T00:00:00.000Z"),
-    });
+    assert.doesNotMatch(
+      JSON.stringify(result?.details),
+      /url-secret|error-secret|map-secret|set-secret|unknown-secret/,
+    );
+    assert.equal(details.raw, "API_KEY=runner-secret-12345");
+    assert.deepEqual(details.nested, ["Bearer nested-secret-12345", { count: 2, ok: true, empty: null }]);
+    assert.deepEqual(details.binary, new Uint8Array([1, 2, 3]));
+    assert.deepEqual(details.createdAt, new Date("2026-08-01T00:00:00.000Z"));
+    assert.equal(details.url.href, "https://user:url-secret@example.com/");
+    assert.equal(details.error.message, "API_KEY=error-secret-12345");
+    assert.deepEqual([...details.map], [["TOKEN=map-secret-12345", { count: 1 }]]);
+    assert.deepEqual([...details.set], ["Bearer set-secret-12345", 2]);
+    assert.equal((details.unknown as Record<string, unknown>).raw, "API_KEY=unknown-secret-12345");
     assert.deepEqual(result?.content, [{ type: "text", text: "TOKEN=[REDACTED]" }]);
   } finally {
     await rm(workspace, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,12 +21,7 @@ interface LockOptions {
 
 interface ProperLockfile {
   lock(path: string, options: LockOptions): Promise<() => Promise<void>>;
-}
-
-interface LockIdentity {
-  dev: number;
-  ino: number;
-  birthtimeMs: number;
+  check(path: string, options: Pick<LockOptions, "realpath">): Promise<boolean>;
 }
 
 const require = createRequire(import.meta.url);
@@ -86,6 +81,7 @@ export class TaskStore {
     if (!isTaskState(sanitizedState)) {
       throw new Error("Invalid task state");
     }
+    let committed = false;
     const release = await properLockfile.lock(filePath, {
       realpath: false,
       stale: 10_000,
@@ -98,11 +94,8 @@ export class TaskStore {
         randomize: true,
       },
     });
-    const lockPath = `${filePath}.lock`;
-    const lockIdentity = await readLockIdentity(lockPath);
-
-    let committed = false;
     try {
+      await lstat(`${filePath}.lock`);
       const currentState = await this.load(state.workspace);
       if (taskStateToken(currentState) !== taskStateToken(expectedState)) {
         throw new TaskStateConflictError();
@@ -121,70 +114,22 @@ export class TaskStore {
       try {
         await release();
       } catch (error) {
-        if (await hasLockIdentity(lockPath, lockIdentity)) {
-          try {
-            if (committed) await restoreExpectedState(filePath, expectedState);
-          } finally {
-            await removeOwnedResidualLock(lockPath, lockIdentity);
-          }
+        let lockRemains: boolean;
+        try {
+          lockRemains = await properLockfile.check(filePath, { realpath: false });
+        } catch {
           throw error;
         }
-        if (!committed
-          || taskStateToken(await this.load(state.workspace)) !== taskStateToken(sanitizedState)) {
+        if (lockRemains || !committed) throw error;
+        let committedStateMatches = false;
+        try {
+          committedStateMatches = taskStateToken(await this.load(state.workspace)) === taskStateToken(sanitizedState);
+        } catch {
           throw error;
         }
+        if (!committedStateMatches) throw error;
       }
     }
-  }
-}
-
-async function readLockIdentity(lockPath: string): Promise<LockIdentity> {
-  const stats = await lstat(lockPath);
-  return { dev: stats.dev, ino: stats.ino, birthtimeMs: stats.birthtimeMs };
-}
-
-async function hasLockIdentity(lockPath: string, expected: LockIdentity): Promise<boolean> {
-  try {
-    const current = await readLockIdentity(lockPath);
-    return current.dev === expected.dev
-      && current.ino === expected.ino
-      && current.birthtimeMs === expected.birthtimeMs;
-  } catch (error: unknown) {
-    if (isErrnoException(error, "ENOENT")) return false;
-    throw error;
-  }
-}
-
-async function removeOwnedResidualLock(
-  lockPath: string,
-  lockIdentity: LockIdentity,
-): Promise<void> {
-  if (await hasLockIdentity(lockPath, lockIdentity)) {
-    await rmdir(lockPath);
-  }
-
-  if (await hasLockIdentity(lockPath, lockIdentity)) {
-    throw new Error("Unable to remove the residual task lock");
-  }
-}
-
-async function restoreExpectedState(filePath: string, expectedState: TaskState | undefined): Promise<void> {
-  if (expectedState === undefined) {
-    await unlink(filePath).catch((error: unknown) => {
-      if (!isErrnoException(error, "ENOENT")) throw error;
-    });
-    return;
-  }
-
-  const sanitizedState = sanitizeTaskState(expectedState);
-  if (!isTaskState(sanitizedState)) throw new Error("Invalid expected task state");
-  const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.rollback.tmp`;
-  try {
-    await writeFile(temporaryPath, `${JSON.stringify(sanitizedState, null, 2)}\n`, { mode: 0o600 });
-    await rename(temporaryPath, filePath);
-    await chmod(filePath, 0o600).catch(() => undefined);
-  } finally {
-    await unlink(temporaryPath).catch(() => undefined);
   }
 }
 
