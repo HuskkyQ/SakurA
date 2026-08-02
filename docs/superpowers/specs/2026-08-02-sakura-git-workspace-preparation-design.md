@@ -90,7 +90,7 @@
 - 当前确认需求全部为功能新增：`sakura/feat/<slug>`。
 - 混合需求、非功能要求或其他任务：`sakura/task/<slug>`。
 
-slug 只允许 Git 引用安全的 ASCII 小写字母、数字和连字符。清理后为空、过长或不能通过 Git 引用校验时，工具停止并要求用户提供名称，不自动猜测危险或无意义的名称。
+slug 只允许 Git 引用安全的 ASCII 小写字母、数字和连字符。英文或数字标题优先生成可读 slug；标题为纯中文或清理后为空时，使用“首个需求编号的小写形式 + 当前需求内容的 6 位短哈希”作为可追踪回退，例如 `sakura/feat/feature-1-a1b2c3`。最终分支名过长或不能通过 Git 引用校验时停止，不自动使用未经校验的名称。
 
 ## 6. 状态模型与恢复
 
@@ -98,6 +98,7 @@ slug 只允许 Git 引用安全的 ASCII 小写字母、数字和连字符。清
 
 ```ts
 interface GitPreparationState {
+  requirementRevision: number;
   status: "not_prepared" | "prepared" | "blocked";
   repositoryRoot?: string;
   remoteName?: string;
