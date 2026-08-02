@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import type { GitPreparationResult, GitWorkspaceService } from "../src/git/service.js";
+import { GitPreparationError, type GitPreparationResult, type GitWorkspaceService } from "../src/git/service.js";
 import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
 import { decideToolCall } from "../src/workflow/policy.js";
 import { sanitizeText, TaskStore } from "../src/workflow/task-store.js";
@@ -828,6 +828,49 @@ test("extension rejects stale bash completion after a newer requirements revisio
   }
 });
 
+test("extension blocks mutations and persists a blocked Git state when the workspace drifts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-policy-git-drift-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  await mkdir(workspace);
+  const coordinator = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+  await coordinator.submitRequirements(completeDraft);
+  await coordinator.confirm("确认全部");
+  await coordinator.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinator);
+  const gitService: GitWorkspaceService = {
+    prepare: async () => {
+      throw new Error("Git preparation is not exercised by this test");
+    },
+    verify: async () => {
+      throw new GitPreparationError("verification_failed", "当前分支已切换到 main");
+    },
+  };
+  const harness = createExtensionHarnessForCoordinator(workspace, coordinator, gitService);
+
+  try {
+    const toolCall = harness.handlers.get("tool_call") as ((event: {
+      toolCallId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+    }) => Promise<{ block?: boolean; reason?: string } | undefined>);
+    const decision = await toolCall({
+      toolCallId: "git-drift-write",
+      toolName: "write",
+      input: { path: "src/a.ts", content: "export {};\n" },
+    });
+    assert.equal(decision?.block, true);
+    assert.match(decision?.reason ?? "", /Git.*状态|development branch|验证/i);
+
+    const reloaded = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(reloaded.snapshot.git?.status, "blocked");
+    assert.match(reloaded.snapshot.git?.blockedReason ?? "", /main|切换/);
+    assert.deepEqual(reloaded.snapshot.changedFiles, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("co-submitted requirements block bash before creating a mutation barrier", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-policy-bash-submit-"));
   const workspace = join(root, "workspace");
@@ -1375,6 +1418,12 @@ function createExtensionHarnessWithCoordinator(
 function createExtensionHarnessForCoordinator(
   workspace: string,
   coordinator: TaskCoordinator,
+  gitService: GitWorkspaceService = {
+    prepare: async () => {
+      throw new Error("Git preparation is not exercised by this harness");
+    },
+    verify: async () => undefined,
+  },
 ): { handlers: Map<string, unknown>; tools: string[]; commands: string[] } {
   const handlers = new Map<string, unknown>();
   const tools: string[] = [];
@@ -1386,12 +1435,6 @@ function createExtensionHarnessForCoordinator(
       handlers.set(event, handler);
     },
   } as unknown as ExtensionAPI;
-  const gitService: GitWorkspaceService = {
-    prepare: async () => {
-      throw new Error("Git preparation is not exercised by this harness");
-    },
-    verify: async () => undefined,
-  };
   createSakuraExtension(workspace, coordinator, { persistThemeSettings: async () => undefined, gitService })(pi);
   return { handlers, tools, commands };
 }
