@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Solarized Lab",
   "vars": {
-    "background": "#162126",
-    "panel": "#26363b",
+    "background": "#f1f0e8",
+    "panel": "#fbfbf6",
     "accent": "#d36b4b",
     "success": "#84a59d",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#5d4740",
-    "userMessageBg": "#423e3e",
-    "customMessageBg": "#324448",
-    "toolPendingBg": "#39433f",
-    "toolSuccessBg": "#35484b",
-    "toolErrorBg": "#453f42"
+    "error": "#d36b4b",
+    "warning": "#d36b4b",
+    "text": "#263238",
+    "muted": "#738184",
+    "dim": "#738184",
+    "selectedBg": "#dbe6e2",
+    "userMessageBg": "#d36b4b",
+    "userMessageText": "#f1f0e8",
+    "customMessageBg": "#dbe6e2",
+    "customMessageText": "#263238",
+    "toolPendingBg": "#fbfbf6",
+    "toolSuccessBg": "#dbe6e2",
+    "toolErrorBg": "#dbe6e2"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#d36b4b",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#162126",
-    "cardBg": "#26363b",
-    "infoBg": "#39433f"
+    "pageBg": "#f1f0e8",
+    "cardBg": "#f1f0e8",
+    "infoBg": "#dbe6e2"
   }
 }

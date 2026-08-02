@@ -1,0 +1,62 @@
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+import { renderTaskPlan } from "./plan.js";
+import { TaskCoordinator } from "./coordinator.js";
+
+const submitPlanParameters = Type.Object({
+  items: Type.Array(Type.Object({
+    id: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
+    title: Type.String({ minLength: 1 }),
+    requirementIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+    dependsOn: Type.Array(Type.String({ minLength: 1 })),
+    status: Type.Literal("pending"),
+  }, { additionalProperties: false }), { minItems: 1 }),
+}, { additionalProperties: false });
+
+const updatePlanParameters = Type.Object({
+  id: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
+  status: StringEnum(["pending", "in_progress", "completed", "blocked"] as const),
+  note: Type.Optional(Type.String({ minLength: 1 })),
+}, { additionalProperties: false });
+
+export function registerPlanTools(pi: ExtensionAPI, coordinator: TaskCoordinator): void {
+  pi.registerTool<typeof submitPlanParameters>({
+    name: "submit_plan",
+    label: "Submit Task Plan",
+    description: "Submit a dependency-ordered task plan after all requirements are confirmed.",
+    parameters: submitPlanParameters,
+    executionMode: "sequential",
+    async execute(_toolCallId, params) {
+      const snapshot = coordinator.snapshot;
+      await coordinator.submitPlan({
+        version: 1,
+        requirementRevision: snapshot.requirementRevision,
+        items: params.items,
+        updatedAt: new Date().toISOString(),
+      });
+      const next = coordinator.snapshot;
+      return {
+        content: [{ type: "text" as const, text: renderTaskPlan(next.plan!) }],
+        details: next.plan,
+      };
+    },
+  });
+
+  pi.registerTool<typeof updatePlanParameters>({
+    name: "update_plan",
+    label: "Update Task Plan",
+    description: "Update one task plan item's status while enforcing dependency order.",
+    parameters: updatePlanParameters,
+    executionMode: "sequential",
+    async execute(_toolCallId, params) {
+      await coordinator.updatePlan(params);
+      const next = coordinator.snapshot;
+      return {
+        content: [{ type: "text" as const, text: renderTaskPlan(next.plan!) }],
+        details: next.plan,
+      };
+    },
+  });
+}

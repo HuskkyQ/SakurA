@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Mono Brutalist",
   "vars": {
-    "background": "#101010",
-    "panel": "#222222",
+    "background": "#f2f0e8",
+    "panel": "#ffffff",
     "accent": "#e9c442",
     "success": "#e24b3d",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#62562c",
-    "userMessageBg": "#423c27",
-    "customMessageBg": "#3b2726",
-    "toolPendingBg": "#353128",
-    "toolSuccessBg": "#412926",
-    "toolErrorBg": "#412e2d"
+    "error": "#e9c442",
+    "warning": "#e9c442",
+    "text": "#161616",
+    "muted": "#646464",
+    "dim": "#646464",
+    "selectedBg": "#dedbd0",
+    "userMessageBg": "#e9c442",
+    "userMessageText": "#f2f0e8",
+    "customMessageBg": "#dedbd0",
+    "customMessageText": "#161616",
+    "toolPendingBg": "#ffffff",
+    "toolSuccessBg": "#dedbd0",
+    "toolErrorBg": "#dedbd0"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#e9c442",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#101010",
-    "cardBg": "#222222",
-    "infoBg": "#353128"
+    "pageBg": "#f2f0e8",
+    "cardBg": "#f2f0e8",
+    "infoBg": "#dedbd0"
   }
 }

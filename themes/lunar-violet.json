@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Lunar Violet",
   "vars": {
-    "background": "#110e1c",
-    "panel": "#211b32",
+    "background": "#151321",
+    "panel": "#201d32",
     "accent": "#9b83e7",
     "success": "#e8b96b",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#483c6c",
-    "userMessageBg": "#352c4f",
-    "customMessageBg": "#3b3039",
-    "toolPendingBg": "#352a36",
-    "toolSuccessBg": "#41343b",
-    "toolErrorBg": "#41283b"
+    "error": "#9b83e7",
+    "warning": "#9b83e7",
+    "text": "#e8e0ff",
+    "muted": "#8f87ad",
+    "dim": "#8f87ad",
+    "selectedBg": "#2c2745",
+    "userMessageBg": "#9b83e7",
+    "userMessageText": "#151321",
+    "customMessageBg": "#2c2745",
+    "customMessageText": "#e8e0ff",
+    "toolPendingBg": "#201d32",
+    "toolSuccessBg": "#2c2745",
+    "toolErrorBg": "#2c2745"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#9b83e7",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#110e1c",
-    "cardBg": "#211b32",
-    "infoBg": "#352a36"
+    "pageBg": "#151321",
+    "cardBg": "#151321",
+    "infoBg": "#2c2745"
   }
 }

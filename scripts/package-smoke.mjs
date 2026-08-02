@@ -59,8 +59,16 @@ try {
   );
   const version = await run(executable, ["--version"], otherCwd);
   assert.equal(version.stdout.trim(), "0.1.0");
+  const shortExecutable = join(
+    consumerRoot,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "skr.cmd" : "skr",
+  );
+  const shortVersion = await run(shortExecutable, ["--version"], otherCwd);
+  assert.equal(shortVersion.stdout.trim(), "0.1.0");
 
-  process.stdout.write("package smoke passed: version=0.1.0 themes=20 dist/main.js=present\n");
+  process.stdout.write("package smoke passed: version=0.1.0 aliases=sakura,skr themes=20 dist/main.js=present\n");
 } finally {
   await rm(smokeRoot, { recursive: true, force: true });
 }

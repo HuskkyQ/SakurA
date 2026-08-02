@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Copper Workshop",
   "vars": {
-    "background": "#1e1512",
-    "panel": "#30221b",
+    "background": "#f0e8dc",
+    "panel": "#f8f1e8",
     "accent": "#bd5b37",
-    "success": "#d7a646",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#5d3424",
-    "userMessageBg": "#472b1f",
-    "customMessageBg": "#463321",
-    "toolPendingBg": "#423122",
-    "toolSuccessBg": "#4b3722",
-    "toolErrorBg": "#4d2e27"
+    "success": "#6b8e6d",
+    "error": "#bd5b37",
+    "warning": "#bd5b37",
+    "text": "#2d2724",
+    "muted": "#8c7160",
+    "dim": "#8c7160",
+    "selectedBg": "#e0c6b4",
+    "userMessageBg": "#bd5b37",
+    "userMessageText": "#f0e8dc",
+    "customMessageBg": "#e0c6b4",
+    "customMessageText": "#2d2724",
+    "toolPendingBg": "#f8f1e8",
+    "toolSuccessBg": "#e0c6b4",
+    "toolErrorBg": "#e0c6b4"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#bd5b37",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#1e1512",
-    "cardBg": "#30221b",
-    "infoBg": "#423122"
+    "pageBg": "#f0e8dc",
+    "cardBg": "#f0e8dc",
+    "infoBg": "#e0c6b4"
   }
 }

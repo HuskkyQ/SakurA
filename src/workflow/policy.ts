@@ -1,11 +1,14 @@
-import type { WorkflowStage } from "./types.js";
+import type { ReviewApprovalStatus, WorkflowStage } from "./types.js";
 
 export interface ToolDecision {
   allowed: boolean;
   reason?: string;
 }
 
-const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "inspect_project", "submit_requirements"]);
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "inspect_project", "submit_requirements", "web_search", "fetch_url", "review_changes"]);
+const CHECK_TOOLS = new Set(["run_checks"]);
+const REVIEW_TOOLS = new Set(["submit_review"]);
+const PLAN_TOOLS = new Set(["submit_plan", "update_plan"]);
 const FILE_MUTATION_TOOLS = new Set(["edit", "write"]);
 const DANGEROUS_COMMAND = /\bsudo\b|\brm\s+(?:(?:-[^\s]*r[^\s]*)|--recursive)\b/iu;
 const AMBIGUOUS_SHELL = /['"\\$`(){}\[\]*?<>]/u;
@@ -22,13 +25,42 @@ export function decideToolCall(
   stage: WorkflowStage,
   toolName: string,
   input: unknown,
+  planSubmitted = false,
+  reviewApproval: ReviewApprovalStatus = "not_required",
 ): ToolDecision {
   if (READ_ONLY_TOOLS.has(toolName)) return { allowed: true };
 
-  if (FILE_MUTATION_TOOLS.has(toolName)) {
-    return stage === "implementing"
+  if (PLAN_TOOLS.has(toolName)) {
+    return stage === "implementing" && reviewApproval !== "required"
       ? { allowed: true }
-      : { allowed: false, reason: "Requirements must be confirmed before editing files" };
+      : { allowed: false, reason: reviewApproval === "required" ? "Review findings require user approval before changing the task plan" : "Task plans require confirmed requirements" };
+  }
+
+  if (REVIEW_TOOLS.has(toolName)) {
+    return stage === "implementing" && planSubmitted
+      ? { allowed: true }
+      : { allowed: false, reason: "Review reports require confirmed requirements and a task plan" };
+  }
+
+  if (CHECK_TOOLS.has(toolName)) {
+    if (stage !== "implementing") {
+      return { allowed: false, reason: "Requirements must be confirmed before running automated checks" };
+    }
+    return planSubmitted
+      ? { allowed: true }
+      : { allowed: false, reason: "A task plan must be submitted before running automated checks" };
+  }
+
+  if (FILE_MUTATION_TOOLS.has(toolName)) {
+    if (stage !== "implementing") {
+      return { allowed: false, reason: "Requirements must be confirmed before editing files" };
+    }
+    if (reviewApproval === "required") {
+      return { allowed: false, reason: "Review findings require user confirmation before editing files" };
+    }
+    return planSubmitted
+      ? { allowed: true }
+      : { allowed: false, reason: "A task plan must be submitted before editing files" };
   }
 
   if (toolName !== "bash") {
@@ -42,9 +74,15 @@ export function decideToolCall(
   if (!isSafeShellCommand(command)) {
     return { allowed: false, reason: "Git calls or ambiguous shell syntax are blocked by Sakura policy" };
   }
-  return stage === "implementing"
+  if (stage !== "implementing") {
+    return { allowed: false, reason: "Requirements must be confirmed before running project commands" };
+  }
+  if (reviewApproval === "required") {
+    return { allowed: false, reason: "Review findings require user confirmation before running project commands" };
+  }
+  return planSubmitted
     ? { allowed: true }
-    : { allowed: false, reason: "Requirements must be confirmed before running project commands" };
+    : { allowed: false, reason: "A task plan must be submitted before running project commands" };
 }
 
 function isSafeShellCommand(command: string): boolean {

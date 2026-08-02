@@ -7,8 +7,9 @@ import test from "node:test";
 
 import { decideToolCall } from "../src/workflow/policy.js";
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
+import type { CheckRunResult } from "../src/review/service.js";
 import { TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
+import type { RequirementDraft, ReviewReport, TaskPlan, TaskState } from "../src/workflow/types.js";
 
 class FailingTaskStore extends TaskStore {
   failSaves = false;
@@ -43,6 +44,39 @@ const completeDraft: RequirementDraft = {
   questions: [],
 };
 
+const completePlan: TaskPlan = {
+  version: 1,
+  requirementRevision: 1,
+  items: [{
+    id: "implement",
+    title: "Implement the confirmed workflow.",
+    requirementIds: ["BUG-1", "FEATURE-1"],
+    dependsOn: [],
+    status: "pending",
+  }],
+  updatedAt: "2026-08-02T00:00:00.000Z",
+};
+
+const reviewWithFinding: ReviewReport = {
+  version: 1,
+  requirementRevision: 1,
+  status: "findings",
+  summary: "发现一个高风险问题。",
+  changedFiles: ["src/a.ts"],
+  findings: [{
+    id: "REV-1",
+    category: "issue",
+    severity: "high",
+    file: "src/a.ts",
+    line: 7,
+    title: "未经校验的输入",
+    reason: "输入直接进入危险调用。",
+    impact: "可能造成运行时错误。",
+    suggestion: "在调用前增加校验。",
+  }],
+  updatedAt: "2026-08-02T00:00:00.000Z",
+};
+
 async function createCoordinator() {
   const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-"));
   const workspace = join(root, "workspace");
@@ -65,6 +99,8 @@ test("requires every item confirmation before mutation", async () => {
 
     const completed = await coordinator.confirm("确认 FEATURE-1");
     assert.deepEqual(completed, { confirmedIds: ["BUG-1", "FEATURE-1"], completed: true });
+    assert.equal(coordinator.canMutate(), false);
+    await coordinator.submitPlan(completePlan);
     assert.equal(coordinator.canMutate(), true);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -173,6 +209,7 @@ test("resubmitting requirements clears confirmations and starts revision two", a
   try {
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
     assert.equal(coordinator.canMutate(), true);
 
     await coordinator.submitRequirements({ ...completeDraft, summary: "Changed summary." });
@@ -244,6 +281,7 @@ test("persists a blocked mutation marker before execution and clears it after co
   try {
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
     await coordinator.beginFileMutation("src/a.ts");
 
     const interrupted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
@@ -264,6 +302,87 @@ test("persists a blocked mutation marker before execution and clears it after co
   }
 });
 
+test("persists Review findings and blocks mutation until the user approves the fix", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-review-gate-"));
+  const workspace = join(root, "workspace");
+  const storeRoot = join(root, "tasks");
+  const coordinator = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
+    await coordinator.beginFileMutation("src/a.ts");
+    await coordinator.completeFileMutation("src/a.ts");
+
+    assert.equal(coordinator.snapshot.quality?.review.status, "not_run");
+    await coordinator.submitReview(reviewWithFinding);
+    assert.equal(coordinator.snapshot.quality?.review.status, "findings");
+    assert.equal(coordinator.snapshot.quality?.approval, "required");
+    assert.equal(coordinator.canMutate(), false);
+    await assert.rejects(coordinator.beginFileMutation("src/b.ts"), /Review.*confirmation|approval/i);
+
+    await coordinator.approveReview();
+    assert.equal(coordinator.snapshot.quality?.approval, "approved");
+    assert.equal(coordinator.canMutate(), true);
+
+    const restored = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
+    assert.equal(restored.snapshot.quality?.review.findings[0]?.id, "REV-1");
+    assert.equal(restored.snapshot.quality?.approval, "approved");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("persists automated check status and diagnostics in the quality state", async () => {
+  const { root, coordinator } = await createCoordinator();
+  const failedChecks: CheckRunResult = {
+    status: "failed",
+    packageManager: "pnpm",
+    selectedChecks: ["check"],
+    skippedChecks: ["test"],
+    checks: [{
+      name: "check",
+      command: "pnpm check",
+      status: "failed",
+      output: "src/a.ts:7:3 - error TS2322",
+      truncated: false,
+      diagnostic: {
+        check: "check",
+        category: "type_error",
+        summary: "TypeScript compilation failed",
+        likelyCause: "类型不匹配",
+        nextStep: "修正类型后重新运行 check",
+        file: "src/a.ts",
+        line: 7,
+      },
+    }],
+    diagnostics: [{
+      check: "check",
+      category: "type_error",
+      summary: "TypeScript compilation failed",
+      likelyCause: "类型不匹配",
+      nextStep: "修正类型后重新运行 check",
+      file: "src/a.ts",
+      line: 7,
+    }],
+    warnings: [],
+  };
+
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
+    await coordinator.recordCheckResult(failedChecks);
+
+    assert.equal(coordinator.snapshot.quality?.checks.status, "failed");
+    assert.deepEqual(coordinator.snapshot.quality?.checks.selectedChecks, ["check"]);
+    assert.equal(coordinator.snapshot.quality?.checks.diagnostics[0]?.category, "type_error");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("keeps the durable marker blocked when completion persistence fails", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-coordinator-completion-failure-"));
   const workspace = join(root, "workspace");
@@ -274,6 +393,7 @@ test("keeps the durable marker blocked when completion persistence fails", async
   try {
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
     await coordinator.beginFileMutation("src/a.ts");
     store.failSaves = true;
 
@@ -305,6 +425,7 @@ test("treats a matching committed state as saved when lock release fails after r
   try {
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
     await coordinator.beginFileMutation("src/a.ts");
     properLockfile.lock = async (path, options) => {
       const release = await originalLock(path, options);
@@ -505,6 +626,7 @@ test("does not let stale mutation completion overwrite resubmitted requirements"
   try {
     await coordinatorA.submitRequirements(completeDraft);
     await coordinatorA.confirm("确认全部");
+    await coordinatorA.submitPlan(completePlan);
     await coordinatorA.beginFileMutation("src/a.ts");
 
     const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
@@ -583,6 +705,7 @@ test("normalizes all-confirmation input and rejects embedded requirement IDs", a
     await assert.rejects(coordinator.confirm("xBUG-1"), /no valid requirement IDs/i);
     const result = await coordinator.confirm("  确认全部  ");
     assert.equal(result.completed, true);
+    await coordinator.submitPlan(completePlan);
     assert.equal(coordinator.canMutate(), true);
   } finally {
     await rm(root, { recursive: true, force: true });

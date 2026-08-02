@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Midnight Terminal",
   "vars": {
-    "background": "#0a1411",
-    "panel": "#10211a",
+    "background": "#111919",
+    "panel": "#162320",
     "accent": "#72e0a2",
     "success": "#ffd166",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#2f5e46",
-    "userMessageBg": "#204030",
-    "customMessageBg": "#2f3824",
-    "toolPendingBg": "#253021",
-    "toolSuccessBg": "#363d26",
-    "toolErrorBg": "#322d26"
+    "error": "#72e0a2",
+    "warning": "#72e0a2",
+    "text": "#d9f6df",
+    "muted": "#6c9a82",
+    "dim": "#6c9a82",
+    "selectedBg": "#1b3027",
+    "userMessageBg": "#72e0a2",
+    "userMessageText": "#111919",
+    "customMessageBg": "#1b3027",
+    "customMessageText": "#d9f6df",
+    "toolPendingBg": "#162320",
+    "toolSuccessBg": "#1b3027",
+    "toolErrorBg": "#1b3027"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#72e0a2",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#0a1411",
-    "cardBg": "#10211a",
-    "infoBg": "#253021"
+    "pageBg": "#111919",
+    "cardBg": "#111919",
+    "infoBg": "#1b3027"
   }
 }

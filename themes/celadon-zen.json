@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Celadon Zen",
   "vars": {
-    "background": "#101b17",
-    "panel": "#1b2b23",
+    "background": "#edf3ea",
+    "panel": "#fbfffa",
     "accent": "#8eb9a2",
     "success": "#d89069",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#40584c",
-    "userMessageBg": "#2d4237",
-    "customMessageBg": "#34382c",
-    "toolPendingBg": "#2f3929",
-    "toolSuccessBg": "#393b2e",
-    "toolErrorBg": "#3b362e"
+    "error": "#8eb9a2",
+    "warning": "#8eb9a2",
+    "text": "#294037",
+    "muted": "#799084",
+    "dim": "#799084",
+    "selectedBg": "#d7e8dc",
+    "userMessageBg": "#8eb9a2",
+    "userMessageText": "#edf3ea",
+    "customMessageBg": "#d7e8dc",
+    "customMessageText": "#294037",
+    "toolPendingBg": "#fbfffa",
+    "toolSuccessBg": "#d7e8dc",
+    "toolErrorBg": "#d7e8dc"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#8eb9a2",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#101b17",
-    "cardBg": "#1b2b23",
-    "infoBg": "#2f3929"
+    "pageBg": "#edf3ea",
+    "cardBg": "#edf3ea",
+    "infoBg": "#d7e8dc"
   }
 }

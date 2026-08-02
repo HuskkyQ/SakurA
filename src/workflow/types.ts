@@ -32,9 +32,83 @@ export interface RequirementDraft {
   questions: RequirementQuestion[];
 }
 
+export type TaskPlanStatus = "pending" | "in_progress" | "completed" | "blocked";
+
+export interface TaskPlanItem {
+  id: string;
+  title: string;
+  requirementIds: string[];
+  dependsOn: string[];
+  status: TaskPlanStatus;
+  note?: string;
+}
+
+export interface TaskPlan {
+  version: 1;
+  requirementRevision: number;
+  items: TaskPlanItem[];
+  updatedAt: string;
+}
+
 export type InFlightMutation =
   | { kind: "file"; path: string }
   | { kind: "bash" };
+
+export type ReviewFindingCategory = "issue" | "style" | "uncertain";
+export type ReviewSeverity = "critical" | "high" | "medium" | "low" | "info";
+export type ReviewStatus = "not_run" | "clean" | "findings" | "incomplete";
+export type ReviewApprovalStatus = "not_required" | "required" | "approved";
+export type QualityCheckStatus = "not_run" | "passed" | "failed" | "not_configured" | "incomplete";
+export type FailureCategory = "type_error" | "test_failure" | "lint" | "runtime" | "timeout" | "command" | "unknown";
+
+export interface ReviewFinding {
+  id: string;
+  category: ReviewFindingCategory;
+  severity: ReviewSeverity;
+  file: string;
+  line?: number;
+  title: string;
+  reason: string;
+  impact: string;
+  suggestion: string;
+}
+
+export interface ReviewReport {
+  version: 1;
+  requirementRevision: number;
+  status: ReviewStatus;
+  summary: string;
+  changedFiles: string[];
+  findings: ReviewFinding[];
+  updatedAt: string;
+}
+
+export interface CheckDiagnostic {
+  check: string;
+  category: FailureCategory;
+  summary: string;
+  likelyCause: string;
+  nextStep: string;
+  file?: string;
+  line?: number;
+  column?: number;
+}
+
+export interface QualityCheckReport {
+  status: QualityCheckStatus;
+  selectedChecks: string[];
+  skippedChecks: string[];
+  diagnostics: CheckDiagnostic[];
+  updatedAt: string;
+}
+
+export interface QualityState {
+  requirementRevision: number;
+  review: ReviewReport;
+  checks: QualityCheckReport;
+  approval: ReviewApprovalStatus;
+  updatedAt: string;
+}
 
 export interface TaskState {
   version: 1;
@@ -45,6 +119,8 @@ export interface TaskState {
   requirementsHash?: string;
   confirmedRequirementIds: string[];
   changedFiles: string[];
+  plan?: TaskPlan;
+  quality?: QualityState;
   inFlightMutation?: InFlightMutation;
   blockedReason?: string;
   updatedAt: string;

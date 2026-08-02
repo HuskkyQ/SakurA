@@ -5,7 +5,8 @@
   "type": "module",
   "packageManager": "pnpm@11.8.0",
   "bin": {
-    "sakura": "./bin/sakura.js"
+    "sakura": "./bin/sakura.js",
+    "skr": "./bin/sakura.js"
   },
   "files": [
     "bin",
@@ -26,6 +27,7 @@
   "dependencies": {
     "@earendil-works/pi-ai": "0.83.0",
     "@earendil-works/pi-coding-agent": "0.83.0",
+    "@earendil-works/pi-tui": "0.83.0",
     "proper-lockfile": "4.1.2",
     "typebox": "1.1.38"
   },

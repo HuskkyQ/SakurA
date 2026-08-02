@@ -8,9 +8,15 @@ import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { registerProjectTool } from "../project-analysis/tool.js";
 import { renderRequirements } from "../requirements/render.js";
 import { registerRequirementsTool } from "../requirements/tool.js";
+import { registerWebTools } from "../network/tool.js";
+import { registerReviewTools } from "../review/tool.js";
 import { TaskCoordinator } from "./coordinator.js";
+import { getLoopGuardOptions, LoopGuard, type LoopGuardOptions } from "./loop-guard.js";
+import { renderTaskPlan } from "./plan.js";
+import { registerPlanTools } from "./plan-tool.js";
 import { decideToolCall } from "./policy.js";
 import { sanitizeText } from "./task-store.js";
+import { SakuraThemeSelector } from "./theme-selector.js";
 
 const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|FEATURE|NFR)-\d+))+)/u;
 const PATH_TOOLS = new Set(["read", "edit", "write", "grep", "find", "ls"]);
@@ -39,6 +45,7 @@ const SAKURA_THEME_NAMES = [
 
 interface SakuraExtensionOptions {
   persistThemeSettings(): Promise<void>;
+  loopLimits?: LoopGuardOptions;
 }
 
 export function createSakuraExtension(
@@ -52,9 +59,40 @@ export function createSakuraExtension(
   return (pi) => {
     const coSubmittedMutationCallIds = new Set<string>();
     const inFlightMutations = new Map<string, { kind: "file"; path: string } | { kind: "bash" }>();
+    const loopGuard = new LoopGuard(options.loopLimits ?? getLoopGuardOptions());
+    let loopTimer: ReturnType<typeof setTimeout> | undefined;
 
     registerProjectTool(pi, workspacePath);
     registerRequirementsTool(pi, coordinator);
+    registerPlanTools(pi, coordinator);
+    registerWebTools(pi);
+    registerReviewTools(pi, workspacePath, coordinator);
+
+    const stopLoopGuard = () => {
+      if (loopTimer !== undefined) clearTimeout(loopTimer);
+      loopTimer = undefined;
+      loopGuard.stop();
+    };
+
+    pi.on("agent_start", async (_event, ctx) => {
+      stopLoopGuard();
+      loopGuard.start();
+      loopTimer = setTimeout(() => {
+        ctx.ui.notify("Sakura 已达到单次任务的最长运行时间，已停止当前 Agent Loop。", "warning");
+        ctx.abort();
+      }, (options.loopLimits ?? getLoopGuardOptions()).maxDurationMs);
+      loopTimer.unref?.();
+    });
+
+    pi.on("turn_start", async (_event, ctx) => {
+      const reason = loopGuard.beginTurn();
+      if (!reason) return;
+      ctx.ui.notify(`Sakura 已停止当前 Agent Loop：${reason}。`, "warning");
+      ctx.abort();
+    });
+
+    pi.on("agent_end", async () => stopLoopGuard());
+    pi.on("agent_settled", async () => stopLoopGuard());
 
     pi.registerCommand("sakura-status", {
       description: "Show the current Sakura workflow status",
@@ -64,9 +102,17 @@ export function createSakuraExtension(
           `阶段：${state.stage}`,
           `需求版本：${state.requirementRevision}`,
           `确认 ID：${state.confirmedRequirementIds.join(", ") || "无"}`,
-          `已修改：${state.changedFiles.join(", ") || "无"}`,
+        `已修改：${state.changedFiles.join(", ") || "无"}`,
         ];
         if (state.requirements) lines.push("", renderRequirements(state.requirements));
+        if (state.plan) lines.push("", renderTaskPlan(state.plan));
+        if (state.quality) {
+          lines.push(
+            "",
+            `Review：${state.quality.review.status}；确认门禁：${state.quality.approval}`,
+            `自动检查：${state.quality.checks.status}；已选：${state.quality.checks.selectedChecks.join(", ") || "无"}`,
+          );
+        }
         ctx.ui.notify(lines.join("\n"), "info");
       },
     });
@@ -74,7 +120,16 @@ export function createSakuraExtension(
     pi.registerCommand("theme", {
       description: "Choose a built-in Sakura theme",
       handler: async (_args, ctx) => {
-        const selected = await ctx.ui.select("Choose a Sakura theme", SAKURA_THEME_NAMES);
+        const selected = ctx.mode === "tui"
+          ? await ctx.ui.custom<string | undefined>((_tui, theme, _keybindings, done) => new SakuraThemeSelector(
+            theme,
+            SAKURA_THEME_NAMES,
+            ctx.ui.theme.name,
+            (name) => ctx.ui.getTheme(name),
+            done,
+            () => done(undefined),
+          ))
+          : await ctx.ui.select("Choose a Sakura theme", SAKURA_THEME_NAMES);
         if (!selected) return;
         if (!SAKURA_THEME_NAMES.includes(selected)) {
           ctx.ui.notify("Theme selection is not a built-in Sakura theme.", "error");
@@ -87,9 +142,9 @@ export function createSakuraExtension(
           return;
         }
 
+        ctx.ui.notify(`Theme changed to ${selected}.`, "info");
         try {
           await options.persistThemeSettings();
-          ctx.ui.notify(`Theme changed to ${selected}.`, "info");
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           ctx.ui.notify(`Theme changed for this session but could not be saved: ${message}`, "error");
@@ -99,6 +154,24 @@ export function createSakuraExtension(
 
     pi.on("input", async (event) => {
       const text = typeof event?.text === "string" ? event.text.trim() : "";
+      if (isReviewApprovalInput(text)) {
+        if (event.source !== "interactive" && event.source !== "rpc") return { action: "handled" };
+        const images = Array.isArray(event.images) ? event.images : undefined;
+        try {
+          await coordinator.approveReview();
+          return {
+            action: "transform",
+            text: `${text}\n\n[Sakura 已确认 Review 修复，可以按当前任务计划继续修改。]`,
+            ...(images ? { images } : {}),
+          };
+        } catch {
+          return {
+            action: "transform",
+            text: "[Sakura 未接受 Review 确认：当前没有等待确认的 Review 问题。]",
+            ...(images ? { images } : {}),
+          };
+        }
+      }
       if (!isConfirmationInput(text)) return { action: "continue" };
       if (event.source !== "interactive" && event.source !== "rpc") return { action: "handled" };
 
@@ -123,7 +196,7 @@ export function createSakuraExtension(
       coSubmittedMutationCallIds.clear();
 
       const toolCalls = event.message.content.filter((entry) => entry.type === "toolCall");
-      if (!toolCalls.some((call) => call.name === "submit_requirements")) return;
+      if (!toolCalls.some((call) => call.name === "submit_requirements" || call.name === "submit_plan" || call.name === "update_plan" || call.name === "review_changes" || call.name === "run_checks" || call.name === "submit_review")) return;
       for (const call of toolCalls) {
         if (call.name === "edit" || call.name === "write" || call.name === "bash") {
           coSubmittedMutationCallIds.add(call.id);
@@ -149,7 +222,7 @@ export function createSakuraExtension(
       if (coSubmittedMutationCallIds.delete(event.toolCallId)) {
         return {
           block: true,
-          reason: "Mutations cannot run in the same response as a requirements submission",
+          reason: "Mutations cannot run in the same response as a workflow submission or validation",
         };
       }
 
@@ -159,7 +232,8 @@ export function createSakuraExtension(
         return { block: true, reason: "File paths must remain within the Sakura workspace" };
       }
 
-      const decision = decideToolCall(coordinator.snapshot.stage, event.toolName, input);
+      const snapshot = coordinator.snapshot;
+      const decision = decideToolCall(snapshot.stage, event.toolName, input, snapshot.plan !== undefined, snapshot.quality?.approval ?? "not_required");
       if (!decision.allowed) {
         return { block: true, reason: decision.reason ?? "Blocked by Sakura policy" };
       }
@@ -266,6 +340,10 @@ function sanitizeToolResultDetails(value: unknown, ancestors = new WeakSet<objec
 
 function isConfirmationInput(value: string): boolean {
   return value.match(CONFIRMATION_INPUT)?.[0] === value;
+}
+
+function isReviewApprovalInput(value: string): boolean {
+  return /^(?:确认修复|同意修复|确认 Review|确认 review)$/u.test(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

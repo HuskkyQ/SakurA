@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Moss Garden",
   "vars": {
-    "background": "#101a14",
-    "panel": "#1c2b21",
-    "accent": "#7ebc73",
-    "success": "#df855d",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#3b593b",
-    "userMessageBg": "#2c422e",
-    "customMessageBg": "#353729",
-    "toolPendingBg": "#303927",
-    "toolSuccessBg": "#3b392b",
-    "toolErrorBg": "#3c362c"
+    "background": "#eaf1e7",
+    "panel": "#f6faf4",
+    "accent": "#6f9c69",
+    "success": "#d98554",
+    "error": "#6f9c69",
+    "warning": "#6f9c69",
+    "text": "#21372e",
+    "muted": "#708478",
+    "dim": "#708478",
+    "selectedBg": "#d5e5d0",
+    "userMessageBg": "#6f9c69",
+    "userMessageText": "#eaf1e7",
+    "customMessageBg": "#d5e5d0",
+    "customMessageText": "#21372e",
+    "toolPendingBg": "#f6faf4",
+    "toolSuccessBg": "#d5e5d0",
+    "toolErrorBg": "#d5e5d0"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#6f9c69",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#101a14",
-    "cardBg": "#1c2b21",
-    "infoBg": "#303927"
+    "pageBg": "#eaf1e7",
+    "cardBg": "#eaf1e7",
+    "infoBg": "#d5e5d0"
   }
 }

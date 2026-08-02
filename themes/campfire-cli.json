@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Campfire CLI",
   "vars": {
-    "background": "#171a13",
-    "panel": "#2b3021",
+    "background": "#22251e",
+    "panel": "#2d3028",
     "accent": "#c5a75a",
     "success": "#88ac68",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#5c5633",
-    "userMessageBg": "#44432a",
-    "customMessageBg": "#37402a",
-    "toolPendingBg": "#3e3d27",
-    "toolSuccessBg": "#3a442c",
-    "toolErrorBg": "#493a2c"
+    "error": "#c5a75a",
+    "warning": "#c5a75a",
+    "text": "#f3e6bf",
+    "muted": "#a99d76",
+    "dim": "#a99d76",
+    "selectedBg": "#3b3e30",
+    "userMessageBg": "#c5a75a",
+    "userMessageText": "#22251e",
+    "customMessageBg": "#3b3e30",
+    "customMessageText": "#f3e6bf",
+    "toolPendingBg": "#2d3028",
+    "toolSuccessBg": "#3b3e30",
+    "toolErrorBg": "#3b3e30"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#c5a75a",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#171a13",
-    "cardBg": "#2b3021",
-    "infoBg": "#3e3d27"
+    "pageBg": "#22251e",
+    "cardBg": "#22251e",
+    "infoBg": "#3b3e30"
   }
 }

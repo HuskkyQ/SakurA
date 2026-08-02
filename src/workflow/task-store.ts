@@ -4,7 +4,19 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { InFlightMutation, RequirementDraft, RequirementItem, RequirementQuestion, TaskState } from "./types.js";
+import { assertValidTaskPlan, isTaskPlan, sanitizeTaskPlan } from "./plan.js";
+import type {
+  CheckDiagnostic,
+  InFlightMutation,
+  QualityCheckReport,
+  QualityState,
+  RequirementDraft,
+  RequirementItem,
+  RequirementQuestion,
+  ReviewFinding,
+  ReviewReport,
+  TaskState,
+} from "./types.js";
 
 interface LockOptions {
   realpath: boolean;
@@ -162,6 +174,19 @@ export function sanitizeTaskState(state: TaskState): TaskState {
   if (state.requirements !== undefined) {
     sanitized.requirements = sanitizeRequirementDraft(state.requirements);
     sanitized.requirementsHash = hashRequirements(sanitized.requirements);
+    if (state.plan !== undefined) {
+      assertValidTaskPlan(state.plan, sanitized.requirements, state.requirementRevision);
+      sanitized.plan = sanitizeTaskPlan(state.plan);
+    }
+    if (state.quality !== undefined) {
+      if (state.plan === undefined) throw new Error("Quality state requires a persisted task plan");
+      assertValidQualityState(state.quality, sanitized.requirements, state.requirementRevision);
+      sanitized.quality = sanitizeQualityState(state.quality);
+    }
+  } else if (state.plan !== undefined) {
+    throw new Error("Task plan requires persisted requirements");
+  } else if (state.quality !== undefined) {
+    throw new Error("Quality state requires persisted requirements");
   }
   if (state.blockedReason !== undefined) {
     sanitized.blockedReason = sanitizeText(state.blockedReason);
@@ -253,7 +278,7 @@ function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoEx
 
 function isTaskState(value: unknown): value is TaskState {
   if (!isRecord(value)
-    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "inFlightMutation", "blockedReason", "updatedAt"])
+    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "plan", "quality", "inFlightMutation", "blockedReason", "updatedAt"])
     || value.version !== 1
     || typeof value.workspace !== "string"
     || !isWorkflowStage(value.stage)
@@ -263,6 +288,9 @@ function isTaskState(value: unknown): value is TaskState {
     || typeof value.updatedAt !== "string"
     || (hasOwn(value, "requirements") && !isRequirementDraft(value.requirements))
     || (hasOwn(value, "requirementsHash") && typeof value.requirementsHash !== "string")
+    || (hasOwn(value, "plan") && !isTaskPlan(value.plan, isRequirementDraft(value.requirements) ? value.requirements : undefined, value.requirementRevision))
+    || (hasOwn(value, "plan") && value.stage !== "implementing" && value.stage !== "blocked" && value.stage !== "completed")
+    || (hasOwn(value, "quality") && (!hasOwn(value, "plan") || !isRequirementDraft(value.requirements) || !isQualityState(value.quality, value.requirementRevision)))
     || (hasOwn(value, "inFlightMutation") && !isInFlightMutation(value.inFlightMutation))
     || (hasOwn(value, "inFlightMutation") && value.stage !== "blocked")
     || (hasOwn(value, "blockedReason") && typeof value.blockedReason !== "string")) {
@@ -280,6 +308,10 @@ function isTaskState(value: unknown): value is TaskState {
       || JSON.stringify(requirements) !== JSON.stringify(sanitizeRequirementDraft(requirements))
       || requirementsHash !== hashRequirements(requirements)) {
       return false;
+    }
+    if (value.quality !== undefined) {
+      if (!isQualityState(value.quality, value.requirementRevision)) return false;
+      if (JSON.stringify(value.quality) !== JSON.stringify(sanitizeQualityState(value.quality))) return false;
     }
   } else if (requirementsHash !== undefined) {
     return false;
@@ -299,6 +331,157 @@ function isTaskState(value: unknown): value is TaskState {
     && isStringArray(confirmedRequirementIds)
     && requirements.questions.length === 0
     && hasExactRequirementIds(requirements.items, confirmedRequirementIds);
+}
+
+function assertValidQualityState(value: unknown, _requirements: RequirementDraft | undefined, requirementRevision: number): asserts value is QualityState {
+  const issues: string[] = [];
+  if (!isRecord(value)) {
+    throw new Error("Invalid quality state: must be an object");
+  }
+  assertOnlyKeys(value, ["requirementRevision", "review", "checks", "approval", "updatedAt"], "quality", issues);
+  if (value.requirementRevision !== requirementRevision) issues.push("quality.requirementRevision is stale");
+  if (!isReviewReport(value.review, requirementRevision)) issues.push("quality.review is invalid");
+  if (!isQualityCheckReport(value.checks)) issues.push("quality.checks is invalid");
+  if (value.approval !== "not_required" && value.approval !== "required" && value.approval !== "approved") {
+    issues.push("quality.approval is invalid");
+  }
+  const review = isReviewReport(value.review, requirementRevision) ? value.review : undefined;
+  if (value.approval === "required" && review?.status !== "findings" && review?.status !== "incomplete") {
+    issues.push("quality.approval requires unresolved Review findings");
+  }
+  if (value.approval === "approved" && review?.status !== "findings") {
+    issues.push("quality.approval approved requires Review findings");
+  }
+  assertNonEmptyString(value.updatedAt, "quality.updatedAt", issues);
+  if (issues.length > 0) throw new Error(`Invalid quality state: ${issues.join("; ")}`);
+}
+
+function sanitizeQualityState(state: QualityState): QualityState {
+  assertValidQualityState(state, undefined, state.requirementRevision);
+  return {
+    requirementRevision: state.requirementRevision,
+    review: sanitizeReviewReport(state.review),
+    checks: sanitizeQualityCheckReport(state.checks),
+    approval: state.approval,
+    updatedAt: sanitizeText(state.updatedAt),
+  };
+}
+
+function isQualityState(value: unknown, requirementRevision: number): value is QualityState {
+  try {
+    assertValidQualityState(value, undefined, requirementRevision);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isReviewReport(value: unknown, requirementRevision: number): value is ReviewReport {
+  if (!isRecord(value)
+    || !hasOnlyKeys(value, ["version", "requirementRevision", "status", "summary", "changedFiles", "findings", "updatedAt"])
+    || value.version !== 1
+    || value.requirementRevision !== requirementRevision
+    || (value.status !== "not_run" && value.status !== "clean" && value.status !== "findings" && value.status !== "incomplete")
+    || !isStringArray(value.changedFiles)
+    || !Array.isArray(value.findings)
+    || !value.findings.every(isReviewFinding)
+    || typeof value.summary !== "string"
+    || typeof value.updatedAt !== "string") {
+    return false;
+  }
+  if (value.changedFiles.some((file) => !isSafeRelativePath(file))) return false;
+  if (value.status === "not_run" && value.findings.length > 0) return false;
+  if (value.status === "clean" && value.findings.length > 0) return false;
+  if (value.status === "findings" && value.findings.length === 0) return false;
+  return value.summary === sanitizeText(value.summary) && value.updatedAt === sanitizeText(value.updatedAt);
+}
+
+function isReviewFinding(value: unknown): value is ReviewFinding {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["id", "category", "severity", "file", "line", "title", "reason", "impact", "suggestion"])
+    && typeof value.id === "string" && /^REV-[1-9][0-9]*$/u.test(value.id)
+    && (value.category === "issue" || value.category === "style" || value.category === "uncertain")
+    && (value.severity === "critical" || value.severity === "high" || value.severity === "medium" || value.severity === "low" || value.severity === "info")
+    && typeof value.file === "string" && isSafeRelativePath(value.file)
+    && (value.line === undefined || (typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0))
+    && typeof value.title === "string" && value.title === sanitizeText(value.title)
+    && typeof value.reason === "string" && value.reason === sanitizeText(value.reason)
+    && typeof value.impact === "string" && value.impact === sanitizeText(value.impact)
+    && typeof value.suggestion === "string" && value.suggestion === sanitizeText(value.suggestion);
+}
+
+function sanitizeReviewReport(report: ReviewReport): ReviewReport {
+  return {
+    version: 1,
+    requirementRevision: report.requirementRevision,
+    status: report.status,
+    summary: sanitizeText(report.summary),
+    changedFiles: report.changedFiles.map(sanitizeText),
+    findings: report.findings.map((finding) => ({
+      id: finding.id,
+      category: finding.category,
+      severity: finding.severity,
+      file: sanitizeText(finding.file),
+      ...(finding.line === undefined ? {} : { line: finding.line }),
+      title: sanitizeText(finding.title),
+      reason: sanitizeText(finding.reason),
+      impact: sanitizeText(finding.impact),
+      suggestion: sanitizeText(finding.suggestion),
+    })),
+    updatedAt: sanitizeText(report.updatedAt),
+  };
+}
+
+function isQualityCheckReport(value: unknown): value is QualityCheckReport {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["status", "selectedChecks", "skippedChecks", "diagnostics", "updatedAt"])
+    && (value.status === "not_run" || value.status === "passed" || value.status === "failed" || value.status === "not_configured" || value.status === "incomplete")
+    && isStringArray(value.selectedChecks)
+    && isStringArray(value.skippedChecks)
+    && Array.isArray(value.diagnostics)
+    && value.diagnostics.every(isCheckDiagnostic)
+    && typeof value.updatedAt === "string"
+    && value.updatedAt === sanitizeText(value.updatedAt);
+}
+
+function isCheckDiagnostic(value: unknown): value is CheckDiagnostic {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["check", "category", "summary", "likelyCause", "nextStep", "file", "line", "column"])
+    && typeof value.check === "string"
+    && (value.category === "type_error" || value.category === "test_failure" || value.category === "lint" || value.category === "runtime" || value.category === "timeout" || value.category === "command" || value.category === "unknown")
+    && typeof value.summary === "string" && value.summary === sanitizeText(value.summary)
+    && typeof value.likelyCause === "string" && value.likelyCause === sanitizeText(value.likelyCause)
+    && typeof value.nextStep === "string" && value.nextStep === sanitizeText(value.nextStep)
+    && (value.file === undefined || (typeof value.file === "string" && isSafeRelativePath(value.file)))
+    && (value.line === undefined || (typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0))
+    && (value.column === undefined || (typeof value.column === "number" && Number.isSafeInteger(value.column) && value.column > 0));
+}
+
+function sanitizeQualityCheckReport(report: QualityCheckReport): QualityCheckReport {
+  return {
+    status: report.status,
+    selectedChecks: report.selectedChecks.map(sanitizeText),
+    skippedChecks: report.skippedChecks.map(sanitizeText),
+    diagnostics: report.diagnostics.map((diagnostic) => ({
+      check: sanitizeText(diagnostic.check),
+      category: diagnostic.category,
+      summary: sanitizeText(diagnostic.summary),
+      likelyCause: sanitizeText(diagnostic.likelyCause),
+      nextStep: sanitizeText(diagnostic.nextStep),
+      ...(diagnostic.file === undefined ? {} : { file: sanitizeText(diagnostic.file) }),
+      ...(diagnostic.line === undefined ? {} : { line: diagnostic.line }),
+      ...(diagnostic.column === undefined ? {} : { column: diagnostic.column }),
+    })),
+    updatedAt: sanitizeText(report.updatedAt),
+  };
+}
+
+function isSafeRelativePath(value: string): boolean {
+  return value.length > 0
+    && !value.startsWith("/")
+    && !value.startsWith("\\")
+    && !/^[A-Za-z]:[\\/]/u.test(value)
+    && !value.split(/[\\/]/u).includes("..");
 }
 
 function isRequirementDraft(value: unknown): value is RequirementDraft {

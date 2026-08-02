@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Neon Arcade",
   "vars": {
-    "background": "#120b25",
-    "panel": "#21123b",
+    "background": "#17132d",
+    "panel": "#211a3d",
     "accent": "#ff4fd8",
     "success": "#69f7ef",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#68266d",
-    "userMessageBg": "#451c54",
-    "customMessageBg": "#2a3052",
-    "toolPendingBg": "#35223f",
-    "toolSuccessBg": "#2d3758",
-    "toolErrorBg": "#412142"
+    "error": "#ff4fd8",
+    "warning": "#ff4fd8",
+    "text": "#f8eaff",
+    "muted": "#9d8fb7",
+    "dim": "#9d8fb7",
+    "selectedBg": "#30245a",
+    "userMessageBg": "#ff4fd8",
+    "userMessageText": "#17132d",
+    "customMessageBg": "#30245a",
+    "customMessageText": "#f8eaff",
+    "toolPendingBg": "#211a3d",
+    "toolSuccessBg": "#30245a",
+    "toolErrorBg": "#30245a"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#ff4fd8",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#120b25",
-    "cardBg": "#21123b",
-    "infoBg": "#35223f"
+    "pageBg": "#17132d",
+    "cardBg": "#17132d",
+    "infoBg": "#30245a"
   }
 }

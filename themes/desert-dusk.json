@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Desert Dusk",
   "vars": {
-    "background": "#241511",
-    "panel": "#3b2119",
+    "background": "#2b1c18",
+    "panel": "#38251e",
     "accent": "#df8054",
     "success": "#a7bf74",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#6f3f2c",
-    "userMessageBg": "#553022",
-    "customMessageBg": "#493625",
-    "toolPendingBg": "#4c3020",
-    "toolSuccessBg": "#4c3a28",
-    "toolErrorBg": "#562d26"
+    "error": "#df8054",
+    "warning": "#df8054",
+    "text": "#f7dbb4",
+    "muted": "#b99872",
+    "dim": "#b99872",
+    "selectedBg": "#513226",
+    "userMessageBg": "#df8054",
+    "userMessageText": "#2b1c18",
+    "customMessageBg": "#513226",
+    "customMessageText": "#f7dbb4",
+    "toolPendingBg": "#38251e",
+    "toolSuccessBg": "#513226",
+    "toolErrorBg": "#513226"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#df8054",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#241511",
-    "cardBg": "#3b2119",
-    "infoBg": "#4c3020"
+    "pageBg": "#2b1c18",
+    "cardBg": "#2b1c18",
+    "infoBg": "#513226"
   }
 }

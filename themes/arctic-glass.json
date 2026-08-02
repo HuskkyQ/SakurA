@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Arctic Glass",
   "vars": {
-    "background": "#071a25",
-    "panel": "#102c3a",
+    "background": "#eafaff",
+    "panel": "#f7fdff",
     "accent": "#39b9d4",
     "success": "#ff9e80",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#1d596b",
-    "userMessageBg": "#174353",
-    "customMessageBg": "#2f3b43",
-    "toolPendingBg": "#253a3e",
-    "toolSuccessBg": "#363e45",
-    "toolErrorBg": "#323741"
+    "error": "#39b9d4",
+    "warning": "#39b9d4",
+    "text": "#16364a",
+    "muted": "#6d96a8",
+    "dim": "#6d96a8",
+    "selectedBg": "#ccecf4",
+    "userMessageBg": "#39b9d4",
+    "userMessageText": "#eafaff",
+    "customMessageBg": "#ccecf4",
+    "customMessageText": "#16364a",
+    "toolPendingBg": "#f7fdff",
+    "toolSuccessBg": "#ccecf4",
+    "toolErrorBg": "#ccecf4"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#39b9d4",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#071a25",
-    "cardBg": "#102c3a",
-    "infoBg": "#253a3e"
+    "pageBg": "#eafaff",
+    "cardBg": "#eafaff",
+    "infoBg": "#ccecf4"
   }
 }

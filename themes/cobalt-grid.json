@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Cobalt Grid",
   "vars": {
-    "background": "#0c1a31",
-    "panel": "#142746",
-    "accent": "#4d8df7",
+    "background": "#e7f0ff",
+    "panel": "#f6f9ff",
+    "accent": "#2f68c9",
     "success": "#e97952",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#26487f",
-    "userMessageBg": "#1d3762",
-    "customMessageBg": "#303248",
-    "toolPendingBg": "#293548",
-    "toolSuccessBg": "#363448",
-    "toolErrorBg": "#36324b"
+    "error": "#2f68c9",
+    "warning": "#2f68c9",
+    "text": "#102b52",
+    "muted": "#6d82a3",
+    "dim": "#6d82a3",
+    "selectedBg": "#cbdcf8",
+    "userMessageBg": "#2f68c9",
+    "userMessageText": "#e7f0ff",
+    "customMessageBg": "#cbdcf8",
+    "customMessageText": "#102b52",
+    "toolPendingBg": "#f6f9ff",
+    "toolSuccessBg": "#cbdcf8",
+    "toolErrorBg": "#cbdcf8"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#2f68c9",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#0c1a31",
-    "cardBg": "#142746",
-    "infoBg": "#293548"
+    "pageBg": "#e7f0ff",
+    "cardBg": "#e7f0ff",
+    "infoBg": "#cbdcf8"
   }
 }

@@ -1,7 +1,10 @@
 import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-import { InteractiveMode } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, InteractiveMode } from "@earendil-works/pi-coding-agent";
 
+import { initializeSakuraAgentDir, initializeSakuraSkills, resolveSakuraAgentDir } from "./runtime/config.js";
 import { createSakuraRuntime } from "./runtime/create-runtime.js";
 import { VERSION } from "./version.js";
 import { TaskCoordinator } from "./workflow/coordinator.js";
@@ -24,8 +27,22 @@ export async function main(args: string[], io: CliIo = process): Promise<number>
 
   const workspace = await realpath(process.cwd());
   const coordinator = await TaskCoordinator.load(workspace);
-  const runtime = await createSakuraRuntime(workspace, coordinator);
+  const piAgentDir = getAgentDir();
+  const sakuraAgentDir = resolveSakuraAgentDir();
+  await initializeSakuraAgentDir(sakuraAgentDir, piAgentDir);
+  await initializeSakuraSkills(sakuraAgentDir, [
+    join(piAgentDir, "skills"),
+    join(homedir(), ".agents", "skills"),
+  ]);
+
+  // Pi's InteractiveMode still reads a few UI paths through getAgentDir().
+  // Override that lookup only for this Sakura process, then restore the caller's
+  // environment before returning or throwing.
+  const previousPiAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = sakuraAgentDir;
+  let runtime: Awaited<ReturnType<typeof createSakuraRuntime>> | undefined;
   try {
+    runtime = await createSakuraRuntime(workspace, coordinator, sakuraAgentDir);
     const mode = new InteractiveMode(runtime, {
       migratedProviders: [],
       initialImages: [],
@@ -35,7 +52,13 @@ export async function main(args: string[], io: CliIo = process): Promise<number>
     await mode.run();
     return 0;
   } catch (error) {
-    await runtime.dispose();
+    if (runtime) await runtime.dispose();
     throw error;
+  } finally {
+    if (previousPiAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = previousPiAgentDir;
+    }
   }
 }

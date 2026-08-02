@@ -2,21 +2,23 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "Paper Library",
   "vars": {
-    "background": "#282318",
-    "panel": "#3c3020",
+    "background": "#fbf4df",
+    "panel": "#fffaf0",
     "accent": "#d7a646",
     "success": "#8eaa72",
-    "error": "#e66e68",
-    "warning": "#e4b45e",
-    "text": "#f6e7ed",
-    "muted": "#b18b99",
-    "dim": "#765d66",
-    "selectedBg": "#6e562c",
-    "userMessageBg": "#554326",
-    "customMessageBg": "#47402b",
-    "toolPendingBg": "#4d3d26",
-    "toolSuccessBg": "#49442d",
-    "toolErrorBg": "#573a2c"
+    "error": "#d7a646",
+    "warning": "#d7a646",
+    "text": "#3b342a",
+    "muted": "#958873",
+    "dim": "#958873",
+    "selectedBg": "#eee2bb",
+    "userMessageBg": "#d7a646",
+    "userMessageText": "#fbf4df",
+    "customMessageBg": "#eee2bb",
+    "customMessageText": "#3b342a",
+    "toolPendingBg": "#fffaf0",
+    "toolSuccessBg": "#eee2bb",
+    "toolErrorBg": "#eee2bb"
   },
   "colors": {
     "accent": "accent",
@@ -32,9 +34,9 @@
     "thinkingText": "muted",
     "selectedBg": "selectedBg",
     "userMessageBg": "userMessageBg",
-    "userMessageText": "text",
+    "userMessageText": "userMessageText",
     "customMessageBg": "customMessageBg",
-    "customMessageText": "text",
+    "customMessageText": "customMessageText",
     "customMessageLabel": "accent",
     "toolPendingBg": "toolPendingBg",
     "toolSuccessBg": "toolSuccessBg",
@@ -69,12 +71,12 @@
     "thinkingMedium": "accent",
     "thinkingHigh": "warning",
     "thinkingXhigh": "error",
-    "thinkingMax": "#ff5fff",
+    "thinkingMax": "#d7a646",
     "bashMode": "success"
   },
   "export": {
-    "pageBg": "#282318",
-    "cardBg": "#3c3020",
-    "infoBg": "#4d3d26"
+    "pageBg": "#fbf4df",
+    "cardBg": "#fbf4df",
+    "infoBg": "#eee2bb"
   }
 }

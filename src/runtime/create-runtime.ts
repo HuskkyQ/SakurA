@@ -1,5 +1,6 @@
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -7,7 +8,6 @@ import {
   createAgentSessionFromServices,
   createAgentSessionRuntime,
   createAgentSessionServices,
-  getAgentDir,
   type InlineExtension,
   SessionManager,
   SettingsManager,
@@ -17,6 +17,7 @@ import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { createSakuraExtension } from "../workflow/extension.js";
 import { TaskCoordinator } from "../workflow/coordinator.js";
 import { SAKURA_SYSTEM_PROMPT } from "./system-prompt.js";
+import { resolveSakuraAgentDir } from "./config.js";
 
 const ACTIVE_TOOLS = [
   "read",
@@ -28,14 +29,27 @@ const ACTIVE_TOOLS = [
   "write",
   "inspect_project",
   "submit_requirements",
+  "submit_plan",
+  "update_plan",
+  "web_search",
+  "fetch_url",
+  "review_changes",
+  "run_checks",
+  "submit_review",
 ];
 
 const SAKURA_EXTENSION_PATH = "<inline:sakura-workflow>";
-const SAKURA_EXTENSION_TOOLS = new Set(["inspect_project", "submit_requirements"]);
+const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "inspect_project", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
 const SAKURA_THEMES_PATH = fileURLToPath(new URL("../../themes", import.meta.url));
 
-export async function createSakuraRuntime(workspace: string, coordinator: TaskCoordinator) {
+export async function createSakuraRuntime(
+  workspace: string,
+  coordinator: TaskCoordinator,
+  agentDir = resolveSakuraAgentDir(),
+) {
   const workspacePath = await canonicalWorkspace(workspace);
+  const sakuraAgentDir = resolve(agentDir);
+  await mkdir(join(sakuraAgentDir, "skills"), { recursive: true, mode: 0o700 });
 
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({
     cwd,
@@ -73,6 +87,17 @@ export async function createSakuraRuntime(workspace: string, coordinator: TaskCo
         noPromptTemplates: true,
         noThemes: true,
         noContextFiles: true,
+        // Keep the Agent Skills-compatible shared directory available while
+        // allowing Sakura-specific skills to override a same-named shared skill.
+        additionalSkillPaths: [join(agentDir, "skills"), join(homedir(), ".agents", "skills")],
+        skillsOverride: ({ skills, diagnostics }) => {
+          const uniqueSkills = new Map<string, (typeof skills)[number]>();
+          for (const skill of skills) uniqueSkills.set(skill.name, skill);
+          const resolvedDiagnostics = diagnostics.filter(({ type, collision }) =>
+            type !== "collision" || collision?.resourceType !== "skill",
+          );
+          return { skills: [...uniqueSkills.values()], diagnostics: resolvedDiagnostics };
+        },
         additionalThemePaths: [SAKURA_THEMES_PATH],
         systemPromptOverride: () => SAKURA_SYSTEM_PROMPT,
         appendSystemPromptOverride: () => [],
@@ -94,9 +119,14 @@ export async function createSakuraRuntime(workspace: string, coordinator: TaskCo
 
   return createAgentSessionRuntime(createRuntime, {
     cwd: workspacePath,
-    agentDir: getAgentDir(),
-    sessionManager: SessionManager.create(workspacePath),
+    agentDir: sakuraAgentDir,
+    sessionManager: SessionManager.create(workspacePath, getSakuraSessionDir(workspacePath, sakuraAgentDir)),
   });
+}
+
+function getSakuraSessionDir(workspace: string, agentDir: string): string {
+  const safeWorkspace = `--${resolve(workspace).replace(/^[/\\]/u, "").replace(/[/\\:]/gu, "-")}--`;
+  return join(agentDir, "sessions", safeWorkspace);
 }
 
 async function canonicalWorkspace(workspace: string): Promise<string> {
