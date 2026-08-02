@@ -60,6 +60,19 @@ export type ReviewStatus = "not_run" | "clean" | "findings" | "incomplete";
 export type ReviewApprovalStatus = "not_required" | "required" | "approved";
 export type QualityCheckStatus = "not_run" | "passed" | "failed" | "not_configured" | "incomplete";
 export type FailureCategory = "type_error" | "test_failure" | "lint" | "runtime" | "timeout" | "command" | "unknown";
+export type GitPreparationStatus = "not_prepared" | "prepared" | "blocked";
+
+export interface GitPreparationState {
+  requirementRevision: number;
+  status: GitPreparationStatus;
+  repositoryRoot?: string;
+  remoteName?: string;
+  defaultBranch?: string;
+  developmentBranch?: string;
+  syncedCommit?: string;
+  preparedAt?: string;
+  blockedReason?: string;
+}
 
 export interface ReviewFinding {
   id: string;
@@ -121,6 +134,7 @@ export interface TaskState {
   changedFiles: string[];
   plan?: TaskPlan;
   quality?: QualityState;
+  git?: GitPreparationState;
   inFlightMutation?: InFlightMutation;
   blockedReason?: string;
   updatedAt: string;

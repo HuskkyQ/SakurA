@@ -8,6 +8,7 @@ import test from "node:test";
 import { decideToolCall } from "../src/workflow/policy.js";
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
 import type { CheckRunResult } from "../src/review/service.js";
+import type { GitPreparationResult } from "../src/git/service.js";
 import { TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
 import type { RequirementDraft, ReviewReport, TaskPlan, TaskState } from "../src/workflow/types.js";
 
@@ -86,6 +87,55 @@ async function createCoordinator() {
   };
 }
 
+const preparedGitResult = (workspace: string): GitPreparationResult => ({
+  repositoryRoot: workspace,
+  remoteName: "origin",
+  remoteUrl: "https://example.test/sakura.git",
+  defaultBranch: "main",
+  developmentBranch: "sakura/feat/test-task",
+  previousDefaultCommit: "0123456789012345678901234567890123456789",
+  syncedCommit: "0123456789012345678901234567890123456789",
+  currentBranch: "sakura/feat/test-task",
+  preparedAt: "2026-08-02T00:00:00.000Z",
+});
+
+async function allowCoordinatorMutations(coordinator: TaskCoordinator): Promise<void> {
+  await coordinator.beginGitPreparation();
+  await coordinator.completeGitPreparation(preparedGitResult(coordinator.snapshot.workspace));
+}
+
+test("requires prepared Git state before code mutation but allows plan progress", async () => {
+  const { root, coordinator } = await createCoordinator();
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
+    assert.equal(coordinator.canMutate(), false);
+    await assert.rejects(coordinator.beginFileMutation("src/a.ts"), /Git.*prepared|development branch/i);
+    await coordinator.updatePlan({ id: "implement", status: "in_progress" });
+    await allowCoordinatorMutations(coordinator);
+    assert.equal(coordinator.canMutate(), true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("persists prepared Git state and clears it when requirements are resubmitted", async () => {
+  const { root, coordinator } = await createCoordinator();
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
+    const restored = await TaskCoordinator.load(coordinator.snapshot.workspace, new TaskStore(join(root, "tasks")));
+    assert.equal(restored.snapshot.git?.status, "prepared");
+    await restored.submitRequirements({ ...completeDraft, summary: "new revision" });
+    assert.equal(restored.snapshot.git, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("requires every item confirmation before mutation", async () => {
   const { root, coordinator } = await createCoordinator();
 
@@ -101,6 +151,8 @@ test("requires every item confirmation before mutation", async () => {
     assert.deepEqual(completed, { confirmedIds: ["BUG-1", "FEATURE-1"], completed: true });
     assert.equal(coordinator.canMutate(), false);
     await coordinator.submitPlan(completePlan);
+    assert.equal(coordinator.canMutate(), false);
+    await allowCoordinatorMutations(coordinator);
     assert.equal(coordinator.canMutate(), true);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -210,6 +262,7 @@ test("resubmitting requirements clears confirmations and starts revision two", a
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
     await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
     assert.equal(coordinator.canMutate(), true);
 
     await coordinator.submitRequirements({ ...completeDraft, summary: "Changed summary." });
@@ -282,6 +335,7 @@ test("persists a blocked mutation marker before execution and clears it after co
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
     await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
     await coordinator.beginFileMutation("src/a.ts");
 
     const interrupted = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
@@ -312,6 +366,7 @@ test("persists Review findings and blocks mutation until the user approves the f
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
     await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
     await coordinator.beginFileMutation("src/a.ts");
     await coordinator.completeFileMutation("src/a.ts");
 
@@ -394,6 +449,7 @@ test("keeps the durable marker blocked when completion persistence fails", async
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
     await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
     await coordinator.beginFileMutation("src/a.ts");
     store.failSaves = true;
 
@@ -426,6 +482,7 @@ test("treats a matching committed state as saved when lock release fails after r
     await coordinator.submitRequirements(completeDraft);
     await coordinator.confirm("确认全部");
     await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
     await coordinator.beginFileMutation("src/a.ts");
     properLockfile.lock = async (path, options) => {
       const release = await originalLock(path, options);
@@ -627,6 +684,7 @@ test("does not let stale mutation completion overwrite resubmitted requirements"
     await coordinatorA.submitRequirements(completeDraft);
     await coordinatorA.confirm("确认全部");
     await coordinatorA.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinatorA);
     await coordinatorA.beginFileMutation("src/a.ts");
 
     const coordinatorB = await TaskCoordinator.load(workspace, new TaskStore(storeRoot));
@@ -706,6 +764,7 @@ test("normalizes all-confirmation input and rejects embedded requirement IDs", a
     const result = await coordinator.confirm("  确认全部  ");
     assert.equal(result.completed, true);
     await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
     assert.equal(coordinator.canMutate(), true);
   } finally {
     await rm(root, { recursive: true, force: true });

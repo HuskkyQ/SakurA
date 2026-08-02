@@ -2,11 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { assertValidTaskPlan, isTaskPlan, sanitizeTaskPlan } from "./plan.js";
 import type {
   CheckDiagnostic,
+  GitPreparationState,
   InFlightMutation,
   QualityCheckReport,
   QualityState,
@@ -183,10 +184,17 @@ export function sanitizeTaskState(state: TaskState): TaskState {
       assertValidQualityState(state.quality, sanitized.requirements, state.requirementRevision);
       sanitized.quality = sanitizeQualityState(state.quality);
     }
+    if (state.git !== undefined) {
+      if (state.plan === undefined) throw new Error("Git preparation state requires a persisted task plan");
+      assertValidGitPreparationState(state.git, state.requirementRevision);
+      sanitized.git = sanitizeGitPreparationState(state.git);
+    }
   } else if (state.plan !== undefined) {
     throw new Error("Task plan requires persisted requirements");
   } else if (state.quality !== undefined) {
     throw new Error("Quality state requires persisted requirements");
+  } else if (state.git !== undefined) {
+    throw new Error("Git preparation state requires persisted requirements");
   }
   if (state.blockedReason !== undefined) {
     sanitized.blockedReason = sanitizeText(state.blockedReason);
@@ -278,7 +286,7 @@ function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoEx
 
 function isTaskState(value: unknown): value is TaskState {
   if (!isRecord(value)
-    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "plan", "quality", "inFlightMutation", "blockedReason", "updatedAt"])
+    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "plan", "quality", "git", "inFlightMutation", "blockedReason", "updatedAt"])
     || value.version !== 1
     || typeof value.workspace !== "string"
     || !isWorkflowStage(value.stage)
@@ -291,6 +299,7 @@ function isTaskState(value: unknown): value is TaskState {
     || (hasOwn(value, "plan") && !isTaskPlan(value.plan, isRequirementDraft(value.requirements) ? value.requirements : undefined, value.requirementRevision))
     || (hasOwn(value, "plan") && value.stage !== "implementing" && value.stage !== "blocked" && value.stage !== "completed")
     || (hasOwn(value, "quality") && (!hasOwn(value, "plan") || !isRequirementDraft(value.requirements) || !isQualityState(value.quality, value.requirementRevision)))
+    || (hasOwn(value, "git") && (!hasOwn(value, "plan") || !isRequirementDraft(value.requirements) || !isGitPreparationState(value.git, value.requirementRevision)))
     || (hasOwn(value, "inFlightMutation") && !isInFlightMutation(value.inFlightMutation))
     || (hasOwn(value, "inFlightMutation") && value.stage !== "blocked")
     || (hasOwn(value, "blockedReason") && typeof value.blockedReason !== "string")) {
@@ -370,6 +379,77 @@ function sanitizeQualityState(state: QualityState): QualityState {
 function isQualityState(value: unknown, requirementRevision: number): value is QualityState {
   try {
     assertValidQualityState(value, undefined, requirementRevision);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function assertValidGitPreparationState(value: unknown, requirementRevision: number): asserts value is GitPreparationState {
+  const issues: string[] = [];
+  if (!isRecord(value)) {
+    throw new Error("Invalid Git preparation state: must be an object");
+  }
+  assertOnlyKeys(value, ["requirementRevision", "status", "repositoryRoot", "remoteName", "defaultBranch", "developmentBranch", "syncedCommit", "preparedAt", "blockedReason"], "git", issues);
+  if (value.requirementRevision !== requirementRevision || !isNonNegativeInteger(value.requirementRevision)) {
+    issues.push("git.requirementRevision is stale or invalid");
+  }
+  if (value.status !== "not_prepared" && value.status !== "prepared" && value.status !== "blocked") {
+    issues.push("git.status is invalid");
+  }
+
+  const preparedFields = ["repositoryRoot", "remoteName", "defaultBranch", "developmentBranch", "syncedCommit", "preparedAt"] as const;
+  if (value.status === "prepared") {
+    if (typeof value.repositoryRoot !== "string" || !isAbsolute(value.repositoryRoot)) issues.push("git.repositoryRoot must be absolute");
+    if (typeof value.remoteName !== "string" || !/^[A-Za-z0-9._-]+$/u.test(value.remoteName)) issues.push("git.remoteName is invalid");
+    if (typeof value.defaultBranch !== "string" || !isSafeGitRef(value.defaultBranch)) issues.push("git.defaultBranch is invalid");
+    if (typeof value.developmentBranch !== "string" || !/^sakura\/(?:fix|feat|task)\/[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.developmentBranch)) {
+      issues.push("git.developmentBranch is invalid");
+    }
+    if (typeof value.syncedCommit !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(value.syncedCommit)) issues.push("git.syncedCommit is invalid");
+    if (typeof value.preparedAt !== "string" || value.preparedAt.trim().length === 0) issues.push("git.preparedAt is invalid");
+    if (value.blockedReason !== undefined) issues.push("prepared Git state cannot contain blockedReason");
+  } else {
+    for (const field of preparedFields) {
+      if (value[field] !== undefined) issues.push(`git.${field} is only allowed for prepared state`);
+    }
+    if (value.status === "blocked" && (typeof value.blockedReason !== "string" || value.blockedReason.trim().length === 0)) {
+      issues.push("blocked Git state requires blockedReason");
+    }
+    if (value.status === "not_prepared" && value.blockedReason !== undefined) {
+      issues.push("not_prepared Git state cannot contain blockedReason");
+    }
+  }
+  if (typeof value.blockedReason === "string" && value.blockedReason !== sanitizeText(value.blockedReason)) {
+    issues.push("git.blockedReason contains unsafe text");
+  }
+  if (issues.length > 0) throw new Error(`Invalid Git preparation state: ${issues.join("; ")}`);
+}
+
+function sanitizeGitPreparationState(state: GitPreparationState): GitPreparationState {
+  assertValidGitPreparationState(state, state.requirementRevision);
+  if (state.status === "prepared") {
+    return {
+      requirementRevision: state.requirementRevision,
+      status: "prepared",
+      repositoryRoot: resolve(state.repositoryRoot!),
+      remoteName: sanitizeText(state.remoteName!),
+      defaultBranch: sanitizeText(state.defaultBranch!),
+      developmentBranch: sanitizeText(state.developmentBranch!),
+      syncedCommit: state.syncedCommit!,
+      preparedAt: sanitizeText(state.preparedAt!),
+    };
+  }
+  return {
+    requirementRevision: state.requirementRevision,
+    status: state.status,
+    ...(state.blockedReason === undefined ? {} : { blockedReason: sanitizeText(state.blockedReason) }),
+  };
+}
+
+function isGitPreparationState(value: unknown, requirementRevision: number): value is GitPreparationState {
+  try {
+    assertValidGitPreparationState(value, requirementRevision);
     return true;
   } catch {
     return false;
@@ -482,6 +562,13 @@ function isSafeRelativePath(value: string): boolean {
     && !value.startsWith("\\")
     && !/^[A-Za-z]:[\\/]/u.test(value)
     && !value.split(/[\\/]/u).includes("..");
+}
+
+function isSafeGitRef(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]*[A-Za-z0-9]$/u.test(value)
+    && !value.includes("..")
+    && !value.includes("@{")
+    && !value.split("/").some((part) => part === ".lock" || part.endsWith(".lock"));
 }
 
 function isRequirementDraft(value: unknown): value is RequirementDraft {

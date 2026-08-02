@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 
+import type { GitPreparationResult } from "../git/service.js";
 import {
   assertValidRequirementDraft,
   hashRequirements,
@@ -10,9 +11,10 @@ import {
 } from "./task-store.js";
 import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan.js";
 import type { CheckRunResult } from "../review/service.js";
-import type { InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewReport, TaskPlan, TaskState } from "./types.js";
+import type { GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewReport, TaskPlan, TaskState } from "./types.js";
 
 const MUTATION_IN_FLIGHT_REASON = "Mutation completion is not durably confirmed; verify the change and resubmit requirements to recover before further mutations";
+const GIT_PREPARATION_IN_FLIGHT_REASON = "Git workspace preparation is in progress; verify the repository state before allowing mutations";
 
 export class TaskCoordinator {
   private constructor(
@@ -36,6 +38,13 @@ export class TaskCoordinator {
   }
 
   canMutate(): boolean {
+    return this.state.stage === "implementing"
+      && this.state.plan !== undefined
+      && this.state.git?.status === "prepared"
+      && this.state.quality?.approval !== "required";
+  }
+
+  canUpdatePlan(): boolean {
     return this.state.stage === "implementing"
       && this.state.plan !== undefined
       && this.state.quality?.approval !== "required";
@@ -64,6 +73,7 @@ export class TaskCoordinator {
       delete nextState.inFlightMutation;
       delete nextState.plan;
       delete nextState.quality;
+      delete nextState.git;
       await this.persist(nextState);
     });
   }
@@ -86,15 +96,89 @@ export class TaskCoordinator {
         ...this.state,
         plan: sanitizedPlan,
         quality: createQualityState(this.state.requirementRevision, this.state.changedFiles),
+        git: createNotPreparedGitState(this.state.requirementRevision),
         updatedAt: sanitizedPlan.updatedAt,
       };
       await this.persist(nextState);
     });
   }
 
+  async beginGitPreparation(): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.state.stage !== "implementing" || !this.state.requirements || !this.state.plan) {
+        throw new Error("Git preparation requires confirmed requirements and a task plan");
+      }
+      if (this.state.quality?.approval === "required") {
+        throw new Error("Review findings require user approval before Git preparation");
+      }
+      if (this.state.git?.status === "prepared") {
+        throw new Error("Git workspace is already prepared for the current task");
+      }
+      const nextState: TaskState = {
+        ...this.state,
+        git: {
+          requirementRevision: this.state.requirementRevision,
+          status: "blocked",
+          blockedReason: GIT_PREPARATION_IN_FLIGHT_REASON,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await this.persist(nextState);
+    });
+  }
+
+  async completeGitPreparation(result: GitPreparationResult): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.state.stage !== "implementing" || !this.state.plan || !this.state.requirements) {
+        throw new Error("Git preparation requires confirmed requirements and a task plan");
+      }
+      if (this.state.git?.status !== "blocked" || this.state.git.blockedReason !== GIT_PREPARATION_IN_FLIGHT_REASON) {
+        throw new Error("No Git preparation is awaiting completion");
+      }
+      const git: GitPreparationState = {
+        requirementRevision: this.state.requirementRevision,
+        status: "prepared",
+        repositoryRoot: resolve(result.repositoryRoot),
+        remoteName: result.remoteName,
+        defaultBranch: result.defaultBranch,
+        developmentBranch: result.developmentBranch,
+        syncedCommit: result.syncedCommit,
+        preparedAt: result.preparedAt,
+      };
+      const updatedAt = new Date().toISOString();
+      await this.persist({ ...this.state, git, updatedAt });
+    });
+  }
+
+  async failGitPreparation(reason: string): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.state.git?.status !== "blocked" || this.state.git.blockedReason !== GIT_PREPARATION_IN_FLIGHT_REASON) return;
+      const git: GitPreparationState = {
+        requirementRevision: this.state.requirementRevision,
+        status: "blocked",
+        blockedReason: sanitizeText(reason),
+      };
+      const updatedAt = new Date().toISOString();
+      await this.persist({ ...this.state, git, updatedAt });
+    });
+  }
+
+  async blockGitPreparation(reason: string): Promise<void> {
+    await this.enqueue(async () => {
+      if (!this.state.git) throw new Error("Git preparation state is unavailable");
+      const git: GitPreparationState = {
+        requirementRevision: this.state.requirementRevision,
+        status: "blocked",
+        blockedReason: sanitizeText(reason),
+      };
+      const updatedAt = new Date().toISOString();
+      await this.persist({ ...this.state, git, updatedAt });
+    });
+  }
+
   async updatePlan(input: TaskPlanUpdate): Promise<void> {
     await this.enqueue(async () => {
-      if (!this.canMutate() || !this.state.requirements) {
+      if (!this.canUpdatePlan() || !this.state.requirements) {
         throw new Error("Task plan updates require confirmed requirements");
       }
       if (!this.state.plan) throw new Error("No task plan has been submitted");
@@ -223,7 +307,7 @@ export class TaskCoordinator {
         throw new Error("Review findings require user approval before mutation");
       }
       if (!this.canMutate()) {
-        throw new Error("Mutation requires confirmed requirements and a task plan");
+        throw new Error("Mutation requires confirmed requirements, a task plan, and a prepared Git development branch");
       }
       const nextState: TaskState = {
         ...this.state,
@@ -298,6 +382,13 @@ function createInitialState(workspace: string): TaskState {
     confirmedRequirementIds: [],
     changedFiles: [],
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function createNotPreparedGitState(requirementRevision: number): GitPreparationState {
+  return {
+    requirementRevision,
+    status: "not_prepared",
   };
 }
 

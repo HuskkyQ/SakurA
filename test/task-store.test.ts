@@ -55,6 +55,55 @@ test("saves and reloads a version-1 intake state without secrets", async () => {
   }
 });
 
+test("saves and reloads prepared Git state only with a matching confirmed plan", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-task-store-git-"));
+  const workspace = join(root, "workspace");
+  const requirements: RequirementDraft = {
+    summary: "Prepare Git safely.",
+    source: "text",
+    items: [{ id: "FEATURE-1", kind: "feature", title: "Prepare Git", scope: [], acceptanceCriteria: ["branch is created"] }],
+    questions: [],
+  };
+  const state: TaskState = {
+    ...implementingState(workspace, requirements),
+    plan: {
+      version: 1,
+      requirementRevision: 1,
+      items: [{ id: "git", title: "Prepare Git", requirementIds: ["FEATURE-1"], dependsOn: [], status: "pending" }],
+      updatedAt: "2026-08-02T00:00:00.000Z",
+    },
+    git: {
+      requirementRevision: 1,
+      status: "prepared",
+      repositoryRoot: workspace,
+      remoteName: "origin",
+      defaultBranch: "main",
+      developmentBranch: "sakura/feat/prepare-git",
+      syncedCommit: "0123456789012345678901234567890123456789",
+      preparedAt: "2026-08-02T00:00:00.000Z",
+    },
+  };
+
+  try {
+    const store = new TaskStore(join(root, "tasks"));
+    await store.save(state, undefined);
+    assert.deepEqual(await store.load(workspace), state);
+
+    const malformed = [
+      { ...state, git: { ...state.git, requirementRevision: 2 } },
+      { ...state, git: { ...state.git, developmentBranch: "/tmp/unsafe" } },
+      { ...state, git: { ...state.git, syncedCommit: "not-a-commit" } },
+      { ...state, git: { requirementRevision: 1, status: "prepared" } },
+      { ...state, plan: undefined },
+    ];
+    for (const candidate of malformed) {
+      await assert.rejects(store.save(candidate as TaskState, state), /Git|plan|invalid/i);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("serializes concurrent compare-and-swap writes so only one stale snapshot wins", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-task-store-"));
   const workspace = join(root, "workspace");
