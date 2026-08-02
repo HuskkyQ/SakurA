@@ -1,4 +1,4 @@
-import type { ReviewApprovalStatus, WorkflowStage } from "./types.js";
+import type { GitPreparationStatus, ReviewApprovalStatus, WorkflowStage } from "./types.js";
 
 export interface ToolDecision {
   allowed: boolean;
@@ -9,6 +9,7 @@ const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "inspect_project"
 const CHECK_TOOLS = new Set(["run_checks"]);
 const REVIEW_TOOLS = new Set(["submit_review"]);
 const PLAN_TOOLS = new Set(["submit_plan", "update_plan"]);
+const GIT_PREPARATION_TOOLS = new Set(["prepare_git_workspace"]);
 const FILE_MUTATION_TOOLS = new Set(["edit", "write"]);
 const DANGEROUS_COMMAND = /\bsudo\b|\brm\s+(?:(?:-[^\s]*r[^\s]*)|--recursive)\b/iu;
 const AMBIGUOUS_SHELL = /['"\\$`(){}\[\]*?<>]/u;
@@ -27,6 +28,7 @@ export function decideToolCall(
   input: unknown,
   planSubmitted = false,
   reviewApproval: ReviewApprovalStatus = "not_required",
+  gitStatus: GitPreparationStatus = "not_prepared",
 ): ToolDecision {
   if (READ_ONLY_TOOLS.has(toolName)) return { allowed: true };
 
@@ -40,6 +42,18 @@ export function decideToolCall(
     return stage === "implementing" && planSubmitted
       ? { allowed: true }
       : { allowed: false, reason: "Review reports require confirmed requirements and a task plan" };
+  }
+
+  if (GIT_PREPARATION_TOOLS.has(toolName)) {
+    if (stage !== "implementing") {
+      return { allowed: false, reason: "Requirements must be confirmed before preparing the Git workspace" };
+    }
+    if (!planSubmitted) {
+      return { allowed: false, reason: "A task plan must be submitted before preparing the Git workspace" };
+    }
+    return reviewApproval === "required"
+      ? { allowed: false, reason: "Review findings require user approval before preparing the Git workspace" }
+      : { allowed: true };
   }
 
   if (CHECK_TOOLS.has(toolName)) {
@@ -57,6 +71,9 @@ export function decideToolCall(
     }
     if (reviewApproval === "required") {
       return { allowed: false, reason: "Review findings require user confirmation before editing files" };
+    }
+    if (gitStatus !== "prepared") {
+      return { allowed: false, reason: "Git workspace must be prepared on a Sakura development branch before editing files" };
     }
     return planSubmitted
       ? { allowed: true }
@@ -79,6 +96,9 @@ export function decideToolCall(
   }
   if (reviewApproval === "required") {
     return { allowed: false, reason: "Review findings require user confirmation before running project commands" };
+  }
+  if (gitStatus !== "prepared") {
+    return { allowed: false, reason: "Git workspace must be prepared on a Sakura development branch before running project commands" };
   }
   return planSubmitted
     ? { allowed: true }

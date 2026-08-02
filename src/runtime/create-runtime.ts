@@ -33,13 +33,14 @@ const ACTIVE_TOOLS = [
   "update_plan",
   "web_search",
   "fetch_url",
+  "prepare_git_workspace",
   "review_changes",
   "run_checks",
   "submit_review",
 ];
 
 const SAKURA_EXTENSION_PATH = "<inline:sakura-workflow>";
-const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "inspect_project", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
+const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "inspect_project", "prepare_git_workspace", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
 const SAKURA_THEMES_PATH = fileURLToPath(new URL("../../themes", import.meta.url));
 
 export async function createSakuraRuntime(

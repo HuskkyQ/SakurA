@@ -14,10 +14,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
+import type { GitPreparationResult, GitWorkspaceService } from "../src/git/service.js";
 import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
 import { decideToolCall } from "../src/workflow/policy.js";
 import { sanitizeText, TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, TaskPlan, TaskState } from "../src/workflow/types.js";
+import type { GitPreparationState, RequirementDraft, TaskPlan, TaskState } from "../src/workflow/types.js";
 
 class FailingTaskStore extends TaskStore {
   failSaves = false;
@@ -54,6 +55,23 @@ const completePlan: TaskPlan = {
   updatedAt: "2026-08-02T00:00:00.000Z",
 };
 
+const preparedGitResult = (workspace: string): GitPreparationResult => ({
+  repositoryRoot: workspace,
+  remoteName: "origin",
+  remoteUrl: "https://example.test/sakura.git",
+  defaultBranch: "main",
+  developmentBranch: "sakura/feat/test-task",
+  previousDefaultCommit: "0123456789012345678901234567890123456789",
+  syncedCommit: "0123456789012345678901234567890123456789",
+  currentBranch: "sakura/feat/test-task",
+  preparedAt: "2026-08-02T00:00:00.000Z",
+});
+
+async function allowCoordinatorMutations(coordinator: TaskCoordinator): Promise<void> {
+  await coordinator.beginGitPreparation();
+  await coordinator.completeGitPreparation(preparedGitResult(coordinator.snapshot.workspace));
+}
+
 test("edit, write, bash, and unknown tools are blocked before requirement confirmation", () => {
   for (const stage of ["intake", "awaiting_requirements_confirmation", "blocked", "completed"] as const) {
     assert.equal(decideToolCall(stage, "edit", {}).allowed, false);
@@ -76,8 +94,8 @@ test("mutation tools require a submitted task plan after requirements are confir
   assert.equal(decideToolCall("implementing", "edit", {}, false).allowed, false);
   assert.equal(decideToolCall("implementing", "write", {}, false).allowed, false);
   assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }, false).allowed, false);
-  assert.equal(decideToolCall("implementing", "edit", {}, true).allowed, true);
-  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }, true).allowed, true);
+  assert.equal(decideToolCall("implementing", "edit", {}, true, "not_required", "prepared").allowed, true);
+  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }, true, "not_required", "prepared").allowed, true);
   assert.equal(decideToolCall("implementing", "run_checks", {}, false).allowed, false);
   assert.equal(decideToolCall("implementing", "run_checks", {}, true).allowed, true);
   assert.equal(decideToolCall("intake", "run_checks", {}, true).allowed, false);
@@ -93,6 +111,18 @@ test("Review findings require explicit approval before mutation while review too
   assert.equal(decideToolCall("implementing", "review_changes", {}, true, "required").allowed, true);
   assert.equal(decideToolCall("implementing", "run_checks", {}, true, "required").allowed, true);
   assert.equal(decideToolCall("implementing", "submit_review", {}, true, "required").allowed, true);
+});
+
+test("allows Git preparation only after the plan and blocks code mutation before preparation", () => {
+  assert.equal(decideToolCall("implementing", "prepare_git_workspace", {}, true, "not_required", "not_prepared").allowed, true);
+  assert.equal(decideToolCall("implementing", "edit", { path: "src/a.ts" }, true, "not_required", "not_prepared").allowed, false);
+  assert.match(
+    decideToolCall("implementing", "edit", { path: "src/a.ts" }, true, "not_required", "not_prepared").reason ?? "",
+    /Git.*prepared|development branch/i,
+  );
+  assert.equal(decideToolCall("implementing", "prepare_git_workspace", {}, true, "required", "not_prepared").allowed, false);
+  assert.equal(decideToolCall("intake", "prepare_git_workspace", {}, false).allowed, false);
+  assert.equal(decideToolCall("implementing", "edit", {}, true, "not_required", "prepared").allowed, true);
 });
 
 test("extension turns the explicit Review approval input into a workflow approval", async () => {
@@ -146,9 +176,9 @@ test("read-only project tools remain available before confirmation", () => {
 
 test("confirmed requirements permit normal mutation tools", () => {
   for (const toolName of ["edit", "write"]) {
-    assert.equal(decideToolCall("implementing", toolName, {}, true).allowed, true);
+    assert.equal(decideToolCall("implementing", toolName, {}, true, "not_required", "prepared").allowed, true);
   }
-  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }, true).allowed, true);
+  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm test" }, true, "not_required", "prepared").allowed, true);
 });
 
 test("all Git and ambiguous shell syntax are blocked after confirmation", () => {
@@ -169,7 +199,7 @@ test("all Git and ambiguous shell syntax are blocked after confirmation", () => 
   ]) {
     assert.equal(decideToolCall("implementing", "bash", { command }).allowed, false, command);
   }
-  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm check && pnpm build" }, true).allowed, true);
+  assert.equal(decideToolCall("implementing", "bash", { command: "pnpm check && pnpm build" }, true, "not_required", "prepared").allowed, true);
 });
 
 test("dangerous shell commands and every Git write are blocked through chains and prefixes", () => {
@@ -234,7 +264,7 @@ test("Git-like ordinary arguments are allowed when they are not executable posit
     "xcrun --find clang",
     "xcrun --sdk macosx swift --version",
   ]) {
-    assert.equal(decideToolCall("implementing", "bash", { command }, true).allowed, true, command);
+    assert.equal(decideToolCall("implementing", "bash", { command }, true, "not_required", "prepared").allowed, true, command);
   }
 });
 
@@ -433,7 +463,7 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
   });
 
   try {
-    assert.deepEqual(harness.tools.sort(), ["fetch_url", "inspect_project", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
+    assert.deepEqual(harness.tools.sort(), ["fetch_url", "inspect_project", "prepare_git_workspace", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
     assert.deepEqual(harness.commands, ["sakura-status", "theme"]);
 
     const input = harness.handlers.get("input") as ((event: { text: string; images?: typeof images; source: "interactive" | "rpc" | "extension" }) => Promise<{ action: string; images?: typeof images }>);
@@ -486,6 +516,7 @@ test("extension durably marks a file before mutation and restores implementing o
   await coordinator.submitRequirements(completeDraft);
   await coordinator.confirm("确认全部");
   await coordinator.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinator);
   const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
 
   try {
@@ -549,6 +580,7 @@ test("extension leaves the durable marker blocked when completion cannot be save
   await coordinator.submitRequirements(completeDraft);
   await coordinator.confirm("确认全部");
   await coordinator.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinator);
   const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
 
   try {
@@ -598,6 +630,7 @@ test("extension cannot complete an old mutation over a newer requirements revisi
   await coordinatorA.submitRequirements(completeDraft);
   await coordinatorA.confirm("确认全部");
   await coordinatorA.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinatorA);
   const harness = createExtensionHarnessForCoordinator(workspace, coordinatorA);
 
   try {
@@ -646,6 +679,7 @@ test("extension persists a bash barrier across restart and clears it only after 
   await coordinator.submitRequirements(completeDraft);
   await coordinator.confirm("确认全部");
   await coordinator.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinator);
   const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
 
   try {
@@ -702,6 +736,7 @@ test("extension leaves a failed bash mutation durably blocked without changing c
   await coordinator.submitRequirements(completeDraft);
   await coordinator.confirm("确认全部");
   await coordinator.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinator);
   const harness = createExtensionHarnessForCoordinator(workspace, coordinator);
 
   try {
@@ -751,6 +786,7 @@ test("extension rejects stale bash completion after a newer requirements revisio
   await coordinatorA.submitRequirements(completeDraft);
   await coordinatorA.confirm("确认全部");
   await coordinatorA.submitPlan(completePlan);
+  await allowCoordinatorMutations(coordinatorA);
   const harness = createExtensionHarnessForCoordinator(workspace, coordinatorA);
 
   try {
@@ -1292,7 +1328,8 @@ function createExtensionHarnessWithCoordinator(
     completeBashMutation?: () => Promise<void>;
     approveReview?: () => Promise<void>;
     refresh?: () => Promise<void>;
-    snapshot?: { stage: string; plan?: unknown; quality?: { approval: string } };
+    snapshot?: { stage: string; plan?: unknown; quality?: { approval: string }; git?: GitPreparationState };
+    gitService?: GitWorkspaceService;
   },
 ): { handlers: Map<string, unknown>; tools: string[]; commands: string[] } {
   const handlers = new Map<string, unknown>();
@@ -1305,15 +1342,33 @@ function createExtensionHarnessWithCoordinator(
       handlers.set(event, handler);
     },
   } as unknown as ExtensionAPI;
+  const preparedGitState: GitPreparationState = {
+    requirementRevision: 1,
+    status: "prepared",
+    repositoryRoot: workspace,
+    remoteName: "origin",
+    defaultBranch: "main",
+    developmentBranch: "sakura/feat/test-task",
+    syncedCommit: "0".repeat(40),
+    preparedAt: "2026-08-02T00:00:00.000Z",
+  };
+  const gitService: GitWorkspaceService = coordinatorOverrides.gitService ?? {
+    prepare: async () => {
+      throw new Error("Git preparation is not exercised by this harness");
+    },
+    verify: async () => undefined,
+  };
+  const snapshot = coordinatorOverrides.snapshot ?? { stage: "implementing", plan: {}, git: preparedGitState };
+  if (snapshot.git === undefined) snapshot.git = preparedGitState;
   createSakuraExtension(workspace, {
-    snapshot: { stage: "implementing", plan: {} },
+    snapshot,
     refresh: async () => undefined,
     beginFileMutation: async () => undefined,
     completeFileMutation: async () => undefined,
     beginBashMutation: async () => undefined,
     completeBashMutation: async () => undefined,
     ...coordinatorOverrides,
-  } as never, { persistThemeSettings: async () => undefined })(pi);
+  } as never, { persistThemeSettings: async () => undefined, gitService })(pi);
   return { handlers, tools, commands };
 }
 
@@ -1331,6 +1386,12 @@ function createExtensionHarnessForCoordinator(
       handlers.set(event, handler);
     },
   } as unknown as ExtensionAPI;
-  createSakuraExtension(workspace, coordinator, { persistThemeSettings: async () => undefined })(pi);
+  const gitService: GitWorkspaceService = {
+    prepare: async () => {
+      throw new Error("Git preparation is not exercised by this harness");
+    },
+    verify: async () => undefined,
+  };
+  createSakuraExtension(workspace, coordinator, { persistThemeSettings: async () => undefined, gitService })(pi);
   return { handlers, tools, commands };
 }

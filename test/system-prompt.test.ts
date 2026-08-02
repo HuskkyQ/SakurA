@@ -32,6 +32,13 @@ test("system prompt requires safe project intake and current requirement confirm
   assert.match(SAKURA_SYSTEM_PROMPT, /不是操作系统沙箱.*未信任.*脚本/u);
 });
 
+test("requires Git preparation before code mutation", () => {
+  assert.match(SAKURA_SYSTEM_PROMPT, /prepare_git_workspace/u);
+  assert.match(SAKURA_SYSTEM_PROMPT, /fetch.*pull --ff-only/u);
+  assert.match(SAKURA_SYSTEM_PROMPT, /开发分支/u);
+  assert.match(SAKURA_SYSTEM_PROMPT, /commit.*push.*合并.*分别/u);
+});
+
 test("runtime ignores untrusted project resources and loads only the Sakura extension", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-runtime-"));
   const workspace = join(root, "workspace");
@@ -84,8 +91,8 @@ test("runtime ignores untrusted project resources and loads only the Sakura exte
     assert.equal(runtime.services.settingsManager.getThemeSetting(), "dark");
     const sakuraExtension = runtime.services.resourceLoader.getExtensions().extensions[0];
     assert.ok(sakuraExtension);
-    assert.deepEqual([...sakuraExtension.tools.keys()].sort(), ["fetch_url", "inspect_project", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
-    assert.deepEqual(runtime.session.getActiveToolNames().sort(), ["bash", "edit", "fetch_url", "find", "grep", "inspect_project", "ls", "read", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search", "write"]);
+    assert.deepEqual([...sakuraExtension.tools.keys()].sort(), ["fetch_url", "inspect_project", "prepare_git_workspace", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
+    assert.deepEqual(runtime.session.getActiveToolNames().sort(), ["bash", "edit", "fetch_url", "find", "grep", "inspect_project", "ls", "prepare_git_workspace", "read", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search", "write"]);
     assert.doesNotMatch(runtime.services.resourceLoader.getSystemPrompt() ?? "", /IGNORE SAKURA RULES/);
   } finally {
     await runtime?.dispose();

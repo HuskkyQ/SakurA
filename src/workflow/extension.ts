@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
+import { GitService, type GitWorkspaceService } from "../git/service.js";
+import { registerGitTools } from "../git/tool.js";
 import { registerProjectTool } from "../project-analysis/tool.js";
 import { renderRequirements } from "../requirements/render.js";
 import { registerRequirementsTool } from "../requirements/tool.js";
@@ -46,6 +48,7 @@ const SAKURA_THEME_NAMES = [
 interface SakuraExtensionOptions {
   persistThemeSettings(): Promise<void>;
   loopLimits?: LoopGuardOptions;
+  gitService?: GitWorkspaceService;
 }
 
 export function createSakuraExtension(
@@ -60,6 +63,7 @@ export function createSakuraExtension(
     const coSubmittedMutationCallIds = new Set<string>();
     const inFlightMutations = new Map<string, { kind: "file"; path: string } | { kind: "bash" }>();
     const loopGuard = new LoopGuard(options.loopLimits ?? getLoopGuardOptions());
+    const gitService = options.gitService ?? new GitService(workspacePath);
     let loopTimer: ReturnType<typeof setTimeout> | undefined;
 
     registerProjectTool(pi, workspacePath);
@@ -67,6 +71,7 @@ export function createSakuraExtension(
     registerPlanTools(pi, coordinator);
     registerWebTools(pi);
     registerReviewTools(pi, workspacePath, coordinator);
+    registerGitTools(pi, coordinator, gitService);
 
     const stopLoopGuard = () => {
       if (loopTimer !== undefined) clearTimeout(loopTimer);
@@ -111,6 +116,16 @@ export function createSakuraExtension(
             "",
             `Review：${state.quality.review.status}；确认门禁：${state.quality.approval}`,
             `自动检查：${state.quality.checks.status}；已选：${state.quality.checks.selectedChecks.join(", ") || "无"}`,
+          );
+        }
+        if (state.git) {
+          lines.push(
+            "",
+            `Git：${state.git.status}`,
+            ...(state.git.defaultBranch ? [`默认分支：${state.git.defaultBranch}`] : []),
+            ...(state.git.developmentBranch ? [`开发分支：${state.git.developmentBranch}`] : []),
+            ...(state.git.syncedCommit ? [`同步提交：${state.git.syncedCommit}`] : []),
+            ...(state.git.blockedReason ? [`Git 阻断原因：${state.git.blockedReason}`] : []),
           );
         }
         ctx.ui.notify(lines.join("\n"), "info");
@@ -196,7 +211,7 @@ export function createSakuraExtension(
       coSubmittedMutationCallIds.clear();
 
       const toolCalls = event.message.content.filter((entry) => entry.type === "toolCall");
-      if (!toolCalls.some((call) => call.name === "submit_requirements" || call.name === "submit_plan" || call.name === "update_plan" || call.name === "review_changes" || call.name === "run_checks" || call.name === "submit_review")) return;
+      if (!toolCalls.some((call) => call.name === "submit_requirements" || call.name === "submit_plan" || call.name === "update_plan" || call.name === "review_changes" || call.name === "run_checks" || call.name === "submit_review" || call.name === "prepare_git_workspace")) return;
       for (const call of toolCalls) {
         if (call.name === "edit" || call.name === "write" || call.name === "bash") {
           coSubmittedMutationCallIds.add(call.id);
@@ -233,9 +248,35 @@ export function createSakuraExtension(
       }
 
       const snapshot = coordinator.snapshot;
-      const decision = decideToolCall(snapshot.stage, event.toolName, input, snapshot.plan !== undefined, snapshot.quality?.approval ?? "not_required");
+      const decision = decideToolCall(snapshot.stage, event.toolName, input, snapshot.plan !== undefined, snapshot.quality?.approval ?? "not_required", snapshot.git?.status ?? "not_prepared");
       if (!decision.allowed) {
         return { block: true, reason: decision.reason ?? "Blocked by Sakura policy" };
+      }
+
+      if (event.toolName === "edit" || event.toolName === "write" || event.toolName === "bash") {
+        const git = snapshot.git;
+        if (git?.status !== "prepared"
+          || !git.repositoryRoot
+          || !git.remoteName
+          || !git.defaultBranch
+          || !git.developmentBranch
+          || !git.syncedCommit) {
+          return { block: true, reason: "Git 工作区尚未准备完成，不能修改代码" };
+        }
+        try {
+          await gitService.verify({
+            requirementRevision: git.requirementRevision,
+            repositoryRoot: git.repositoryRoot,
+            remoteName: git.remoteName,
+            defaultBranch: git.defaultBranch,
+            developmentBranch: git.developmentBranch,
+            syncedCommit: git.syncedCommit,
+          });
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          await coordinator.blockGitPreparation(reason).catch(() => undefined);
+          return { block: true, reason: "Git 工作区状态已变化，Sakura 已阻止本次修改，请重新准备开发分支" };
+        }
       }
 
       if (event.toolName === "edit" || event.toolName === "write") {

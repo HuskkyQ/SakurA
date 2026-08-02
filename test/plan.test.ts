@@ -66,7 +66,8 @@ test("persists a dependency plan only after requirements are confirmed", async (
     await coordinator.submitPlan(plan);
 
     assert.equal(coordinator.snapshot.plan?.requirementRevision, 1);
-    assert.equal(coordinator.canMutate(), true);
+    assert.equal(coordinator.canMutate(), false);
+    await assert.rejects(coordinator.beginFileMutation("src/a.ts"), /Git.*prepared|development branch/i);
     assert.deepEqual(coordinator.snapshot.plan?.items, plan.items);
     const reloaded = await TaskCoordinator.load(coordinator.snapshot.workspace, new TaskStore(join(root, "tasks")));
     assert.deepEqual(reloaded.snapshot.plan?.items, plan.items);
