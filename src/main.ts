@@ -8,6 +8,7 @@ import { initializeSakuraAgentDir, initializeSakuraSkills, resolveSakuraAgentDir
 import { createSakuraRuntime } from "./runtime/create-runtime.js";
 import { VERSION } from "./version.js";
 import { TaskCoordinator } from "./workflow/coordinator.js";
+import { sanitizeText } from "./workflow/task-store.js";
 
 export interface CliIo {
   stdout: { write(chunk: string): void };
@@ -21,7 +22,7 @@ export async function main(args: string[], io: CliIo = process): Promise<number>
   }
 
   if (args.length > 0) {
-    io.stderr.write(`Unknown option: ${args[0]}\n`);
+    io.stderr.write(`Unknown option: ${sanitizeText(args[0] ?? "")}\n`);
     return 2;
   }
 

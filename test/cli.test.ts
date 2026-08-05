@@ -42,3 +42,12 @@ test("rejects an unknown option", async () => {
   assert.equal(exitCode, 2);
   assert.deepEqual(capture.output(), { stdout: "", stderr: "Unknown option: --unknown\n" });
 });
+
+test("does not echo an absolute path from an unknown option", async () => {
+  const capture = captureIo();
+
+  const exitCode = await main(["/Users/tester/ai-tasks/pi-agent/sakura"], capture.io);
+
+  assert.equal(exitCode, 2);
+  assert.deepEqual(capture.output(), { stdout: "", stderr: "Unknown option: [PATH REDACTED]\n" });
+});

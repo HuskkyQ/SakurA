@@ -1,5 +1,12 @@
 #!/usr/bin/env node
 
 import { main } from "../dist/main.js";
+import { sanitizeText } from "../dist/workflow/task-store.js";
 
-process.exitCode = await main(process.argv.slice(2));
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`${sanitizeText(message)}\n`);
+  process.exitCode = 1;
+}

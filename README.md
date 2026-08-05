@@ -24,7 +24,7 @@ Sakura 适合处理以下日常开发事务：
 ### 在项目目录运行
 
 ```bash
-cd /Users/sevan/ai-tasks/pi-agent/sakura
+cd /path/to/sakura
 pnpm install
 pnpm start
 ```
@@ -41,7 +41,7 @@ node bin/sakura.js
 项目当前是本地私有包，不会自动出现在系统 PATH。要让任意终端都能找到命令，需要从 Sakura 项目目录执行一次全局安装：
 
 ```bash
-cd /Users/sevan/ai-tasks/pi-agent/sakura
+cd /path/to/sakura
 npm install -g .
 
 sakura --version

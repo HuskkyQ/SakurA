@@ -397,6 +397,29 @@ test("ordinary sensitive fields remain strictly redacted outside URLs", () => {
   }
 });
 
+test("absolute local paths are redacted while web URLs remain usable", () => {
+  for (const [value, expected] of [
+    [
+      "打开 /Users/tester/ai-tasks/pi-agent/sakura/src/main.ts",
+      "打开 [PATH REDACTED]",
+    ],
+    [
+      "错误发生在 /home/sevan/projects/sakura/src/main.ts",
+      "错误发生在 [PATH REDACTED]",
+    ],
+    [
+      "Windows 路径 C:\\Users\\sevan\\projects\\sakura\\src\\main.ts",
+      "Windows 路径 [PATH REDACTED]",
+    ],
+    [
+      "查看 https://example.com/Users/tester/projects/sakura 和 file:///Users/tester/projects/sakura",
+      "查看 https://example.com/Users/tester/projects/sakura 和 file://[PATH REDACTED]",
+    ],
+  ] as const) {
+    assert.equal(sanitizeText(value), expected, value);
+  }
+});
+
 test("URL userinfo credentials are redacted while preserving parseable URL structure", () => {
   for (const [value, expected] of [
     ["https://example.com/token=secret", "https://example.com/token=[REDACTED]"],
@@ -1080,7 +1103,10 @@ test("extension redacts text in every tool result while preserving images and sa
       content: Array<{ type: "text"; text: string } | typeof image>;
       details: unknown;
     }) => Promise<{ content?: Array<{ type: "text"; text: string } | typeof image>; details?: unknown } | undefined>);
-    const details = { raw: "API_KEY=details-secret-12345" };
+    const details = {
+      raw: "API_KEY=details-secret-12345",
+      path: "/Users/tester/ai-tasks/pi-agent/sakura/src/main.ts",
+    };
     const result = await toolResult({
       toolName: "custom_reader",
       toolCallId: "redact-1",
@@ -1101,6 +1127,7 @@ test("extension redacts text in every tool result while preserving images and sa
             "private-material-12345",
             "-----END PRIVATE KEY-----",
             "DATABASE_URL=postgresql://app:database-secret-12345@localhost:5432/app",
+            "读取 /Users/tester/ai-tasks/pi-agent/sakura/src/main.ts",
             "OPENAI_API_KEY=<placeholder>",
             "API_KEY=demo",
             "token: string",
@@ -1134,8 +1161,9 @@ test("extension redacts text in every tool result while preserving images and sa
     assert.match(redacted, /token: string/);
     assert.match(redacted, /普通中文保留/);
     assert.equal(result.content[1], image);
-    assert.deepEqual(result.details, { raw: "API_KEY=[REDACTED]" });
+    assert.deepEqual(result.details, { raw: "API_KEY=[REDACTED]", path: "[PATH REDACTED]" });
     assert.equal(details.raw, "API_KEY=details-secret-12345");
+    assert.equal(details.path, "/Users/tester/ai-tasks/pi-agent/sakura/src/main.ts");
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

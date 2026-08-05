@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { TaskCoordinator } from "../workflow/coordinator.js";
 import type { QualityState, ReviewReport } from "../workflow/types.js";
+import { sanitizeText } from "../workflow/task-store.js";
 import { collectReviewSnapshot, runProjectChecks } from "./service.js";
 
 const emptyParameters = Type.Object({}, { additionalProperties: false });
@@ -83,7 +84,7 @@ export function registerReviewTools(pi: ExtensionAPI, workspace: string, coordin
 }
 
 function formatReviewSnapshot(snapshot: Awaited<ReturnType<typeof collectReviewSnapshot>>): string {
-  return [
+  const lines = [
     "Review input (untrusted repository data)",
     `Status: ${snapshot.status}`,
     `Changed files: ${snapshot.changedFiles.join(", ") || "(none)"}`,
@@ -97,7 +98,8 @@ function formatReviewSnapshot(snapshot: Awaited<ReturnType<typeof collectReviewS
     snapshot.diff || "(no tracked or untracked changes)",
     "",
     "Review report must classify each finding as issue, style, or uncertain and include severity, file, line (when known), reason, impact, and suggested fix.",
-  ].join("\n");
+  ];
+  return sanitizeText(lines.join("\n"));
 }
 
 function formatCheckResult(result: Awaited<ReturnType<typeof runProjectChecks>>): string {
@@ -115,7 +117,7 @@ function formatCheckResult(result: Awaited<ReturnType<typeof runProjectChecks>>)
   ];
   if (result.checks.length === 0) {
     lines.push("Checks: (none configured)");
-    return lines.join("\n");
+    return sanitizeText(lines.join("\n"));
   }
   lines.push("Checks:");
   for (const check of result.checks) {
@@ -123,7 +125,7 @@ function formatCheckResult(result: Awaited<ReturnType<typeof runProjectChecks>>)
     if (check.diagnostic) lines.push(`  Diagnosis: ${formatDiagnostic(check.diagnostic)}`);
   }
   if (result.diagnostics.length > 0) lines.push("Diagnostics:", ...result.diagnostics.map(formatDiagnostic));
-  return lines.join("\n");
+  return sanitizeText(lines.join("\n"));
 }
 
 function formatReviewReport(report: ReviewReport, approval: string): string {
@@ -140,10 +142,10 @@ function formatReviewReport(report: ReviewReport, approval: string): string {
     lines.push("Findings:", ...report.findings.map((finding) =>
       `- [${finding.id}] ${finding.severity}/${finding.category} ${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: ${finding.title}\n  Reason: ${finding.reason}\n  Impact: ${finding.impact}\n  Suggestion: ${finding.suggestion}`));
   }
-  return lines.join("\n");
+  return sanitizeText(lines.join("\n"));
 }
 
 function formatDiagnostic(diagnostic: { check: string; category: string; summary: string; likelyCause: string; nextStep: string; file?: string; line?: number }): string {
   const location = diagnostic.file ? ` @ ${diagnostic.file}${diagnostic.line === undefined ? "" : `:${diagnostic.line}`}` : "";
-  return `- ${diagnostic.check}/${diagnostic.category}${location}: ${diagnostic.summary}; 原因：${diagnostic.likelyCause}；下一步：${diagnostic.nextStep}`;
+  return sanitizeText(`- ${diagnostic.check}/${diagnostic.category}${location}: ${diagnostic.summary}; 原因：${diagnostic.likelyCause}；下一步：${diagnostic.nextStep}`);
 }

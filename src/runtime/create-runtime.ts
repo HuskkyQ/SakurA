@@ -17,6 +17,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 
 import { createSakuraExtension, type SakuraModelController } from "../workflow/extension.js";
 import { TaskCoordinator } from "../workflow/coordinator.js";
+import { sanitizeText } from "../workflow/task-store.js";
 import { createSakuraModelRoutingController, loadSakuraRoutingConfig } from "./model-routing.js";
 import { inspectSakuraProviderConfig, migrateSakuraProviderConfig } from "./provider-config.js";
 import { indexSakuraSessionHistory, readSakuraSessionHistory } from "../session/history.js";
@@ -91,7 +92,7 @@ export async function createSakuraRuntime(
     // The coordinator and inline extension are workspace-bound. Refuse a session
     // switch to another cwd instead of silently applying their old policy there.
     if (sessionWorkspacePath !== workspacePath) {
-      throw new Error(`Sakura cannot switch this runtime from ${workspacePath} to ${sessionWorkspacePath}`);
+      throw new Error("Sakura cannot switch this runtime to another workspace");
     }
 
     const settingsManager = SettingsManager.create(workspacePath, agentDir, { projectTrusted: false });
@@ -201,14 +202,14 @@ async function canonicalWorkspace(workspace: string): Promise<string> {
   try {
     return await realpath(resolvedWorkspace);
   } catch {
-    throw new Error(`Sakura workspace cannot be resolved: ${resolvedWorkspace}`);
+    throw new Error("Sakura workspace cannot be resolved");
   }
 }
 
 function assertSakuraWorkflowExtension(services: AgentSessionServices): void {
   const extensions = services.resourceLoader.getExtensions();
   if (extensions.errors.length > 0) {
-    const details = extensions.errors.map(({ path, error }) => `${path}: ${error}`).join("; ");
+    const details = extensions.errors.map(({ path, error }) => `${sanitizeText(path)}: ${sanitizeText(String(error))}`).join("; ");
     throw new Error(`Sakura workflow extension failed to load: ${details}`);
   }
   const workflowExtension = extensions.extensions.find(({ path }) => path === SAKURA_EXTENSION_PATH);

@@ -26,7 +26,7 @@ Sakura 用于处理以下日常开发事务：
 
 ## 3. 技术路线
 
-Sakura 作为独立项目存在于 `/Users/sevan/ai-tasks/pi-agent/sakura`，直接依赖 `@earendil-works/pi-coding-agent` SDK，不 Fork Pi 源码，也不从 `pi-agent-core` 重新实现整套 Coding Agent。
+Sakura 作为独立项目存在于独立项目目录，直接依赖 `@earendil-works/pi-coding-agent` SDK，不 Fork Pi 源码，也不从 `pi-agent-core` 重新实现整套 Coding Agent。
 
 选择该路线的原因：
 

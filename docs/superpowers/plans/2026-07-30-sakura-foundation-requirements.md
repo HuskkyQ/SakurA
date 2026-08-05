@@ -1409,7 +1409,7 @@ temporary_repo="$(mktemp -d)"
 git -C "$temporary_repo" init -b main
 npm --prefix "$temporary_repo" init -y
 cd "$temporary_repo"
-node /Users/sevan/ai-tasks/pi-agent/sakura/bin/sakura.js
+node /path/to/sakura/bin/sakura.js
 ```
 
 Expected in the TUI:

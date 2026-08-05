@@ -2,6 +2,8 @@ import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { sanitizeText } from "../workflow/task-store.js";
+
 export type SakuraProviderConfigStatus = "missing" | "valid" | "invalid";
 
 export interface SakuraProviderConfigDiagnostic {
@@ -197,14 +199,14 @@ export async function migrateSakuraProviderConfig(
 export function renderSakuraProviderConfigReport(report: SakuraProviderConfigReport): string {
   const lines = [
     `Sakura Provider 配置：${report.status}`,
-    `文件：${report.path ?? "未指定"}`,
+    `文件：${report.path === undefined ? "未指定" : sanitizeText(report.path)}`,
     `Provider：${report.providerCount}，模型：${report.modelCount}`,
   ];
   if (report.providers.length > 0) {
     lines.push("目录：", ...report.providers.map((provider) => `- ${provider.id}（${provider.name}，模型 ${provider.modelCount}，认证 ${provider.hasApiKey ? "已配置" : "未在 models.json 配置"}）`));
   }
-  if (report.errors.length > 0) lines.push("错误：", ...report.errors.map((error) => `- ${error.path}: ${error.message}`));
-  if (report.warnings.length > 0) lines.push("警告：", ...report.warnings.map((warning) => `- ${warning.path}: ${warning.message}`));
+  if (report.errors.length > 0) lines.push("错误：", ...report.errors.map((error) => `- ${sanitizeText(error.path)}: ${sanitizeText(error.message)}`));
+  if (report.warnings.length > 0) lines.push("警告：", ...report.warnings.map((warning) => `- ${sanitizeText(warning.path)}: ${sanitizeText(warning.message)}`));
   return lines.join("\n");
 }
 

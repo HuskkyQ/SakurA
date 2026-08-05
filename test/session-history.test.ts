@@ -35,12 +35,16 @@ test("searches only current-workspace Sakura sessions and redacts excerpts", asy
     assert.equal(result.results[0]?.sessionId, "current");
     assert.match(result.results[0]?.excerpt ?? "", /登录/);
     assert.doesNotMatch(result.results[0]?.excerpt ?? "", /sk-this-is-a-secret/u);
-    assert.match(renderSakuraSessionHistory(result), /当前工作区会话/);
+    const renderedHistory = renderSakuraSessionHistory(result);
+    assert.match(renderedHistory, /当前工作区会话：<workspace>/u);
+    assert.doesNotMatch(renderedHistory, /\/Users\/|\/tmp\/|\/home\//u);
     const timeline = await readSakuraSessionHistory(workspace, sessions, "current", { maxMessages: 1 });
     assert.equal(timeline.status, "ready");
     assert.equal(timeline.messages.length, 1);
     assert.equal(timeline.messages[0]?.role, "user");
-    assert.doesNotMatch(renderSakuraSessionTimeline(timeline), /sk-this-is-a-secret/u);
+    const renderedTimeline = renderSakuraSessionTimeline(timeline);
+    assert.doesNotMatch(renderedTimeline, /sk-this-is-a-secret/u);
+    assert.doesNotMatch(renderedTimeline, /\/Users\/|\/tmp\/|\/home\//u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

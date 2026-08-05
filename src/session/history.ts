@@ -287,9 +287,9 @@ export function renderSakuraSessionHistory(result: SakuraSessionHistoryResult): 
   const lines = [
     "Sakura 持久化会话查询",
     `状态：${result.status}`,
-    `当前工作区会话：${result.workspace}`,
+    "当前工作区会话：<workspace>",
     `扫描会话：${result.sessionsScanned}`,
-    `警告：${result.warnings.join("；") || "无"}`,
+    `警告：${result.warnings.map(sanitizeText).join("；") || "无"}`,
     "结果：",
   ];
   if (result.results.length === 0) lines.push("无匹配会话");
@@ -306,10 +306,10 @@ export function renderSakuraSessionTimeline(result: SakuraSessionTimelineResult)
   const lines = [
     "Sakura 持久化会话时间线",
     `状态：${result.status}`,
-    `当前工作区：${result.workspace}`,
+    "当前工作区：<workspace>",
     `会话：${result.sessionId}${result.file ? `｜${result.file}` : ""}`,
     `消息：${result.messageCount}（已返回 ${result.messages.length} 条）`,
-    `警告：${result.warnings.join("；") || "无"}`,
+    `警告：${result.warnings.map(sanitizeText).join("；") || "无"}`,
   ];
   if (result.messages.length === 0) lines.push("无可展示的文本消息");
   else {

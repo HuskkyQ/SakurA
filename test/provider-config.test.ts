@@ -33,6 +33,17 @@ test("validates Sakura models.json without exposing provider secrets", () => {
   assert.doesNotMatch(renderSakuraProviderConfigReport(result), /sk-secret-value|secret-header/u);
 });
 
+test("provider config reports hide the local models.json path", () => {
+  const report = validateSakuraProviderConfig(
+    { providers: {} },
+    "/Users/tester/ai-tasks/pi-agent/sakura/models.json",
+  );
+
+  const rendered = renderSakuraProviderConfigReport(report);
+  assert.match(rendered, /文件：\[PATH REDACTED\]/u);
+  assert.doesNotMatch(rendered, /\/Users\/tester\/ai-tasks\/pi-agent\/sakura/u);
+});
+
 test("reports invalid provider and model fields with stable paths", () => {
   const result = validateSakuraProviderConfig({
     providers: {

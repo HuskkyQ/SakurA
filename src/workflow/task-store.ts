@@ -869,9 +869,21 @@ export function sanitizeText(value: string): string {
     .replace(/(?:sk-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED]")
     .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "[REDACTED PRIVATE KEY]");
 
-  return sanitizeUrlsAndExplicitFields(sanitized)
+  return sanitizeAbsolutePaths(sanitizeUrlsAndExplicitFields(sanitized)
     .replace(/\bbearer\s+([^\s,;'"{}]+)/gi,
-      (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]");
+      (match, candidate: string) => isCredentialPlaceholder(candidate) ? match : "Bearer [REDACTED]"));
+}
+
+// Keep real paths in internal state, but never expose local filesystem paths
+// through model-visible text, tool output, or CLI diagnostics. The boundary
+// checks avoid URL paths and shell-style KEY=value fields.
+const UNIX_ABSOLUTE_PATH_PATTERN = /(?<![\w./:-])\/(?:[\p{L}\p{N}._~+@%\-]+\/){1,}[\p{L}\p{N}._~+@%\-]+(?![\p{L}\p{N}._~+@%\-=])/gu;
+const WINDOWS_ABSOLUTE_PATH_PATTERN = /(?<![\w./:-])(?:[A-Za-z]:[\\/])(?:[\p{L}\p{N}._~+@%\-]+[\\/]){1,}[\p{L}\p{N}._~+@%\-]+(?![\p{L}\p{N}._~+@%\-=])/gu;
+
+function sanitizeAbsolutePaths(value: string): string {
+  return value
+    .replace(UNIX_ABSOLUTE_PATH_PATTERN, "[PATH REDACTED]")
+    .replace(WINDOWS_ABSOLUTE_PATH_PATTERN, "[PATH REDACTED]");
 }
 
 function sanitizeUrlsAndExplicitFields(value: string): string {
@@ -907,6 +919,7 @@ function findUrlCandidateEnd(value: string, start: number, schemeLength: number)
 }
 
 function sanitizeUrl(value: string): string {
+  if (/^file:\/\//u.test(value)) return "file://[PATH REDACTED]";
   const schemeEnd = value.indexOf("://") + 3;
   const authorityEnd = findUrlAuthorityEnd(value, schemeEnd);
   let authority = value.slice(schemeEnd, authorityEnd);

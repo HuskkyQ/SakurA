@@ -222,7 +222,7 @@ async function executeGitDelivery<T>(
 function formatGitPreparation(result: GitPreparationResult): string {
   return [
     "Git 工作区已准备",
-    `仓库根目录：${sanitizeText(result.repositoryRoot)}`,
+    "仓库根目录：<workspace>",
     `远端：${sanitizeText(result.remoteName)} (${sanitizeText(result.remoteUrl)})`,
     `默认分支：${sanitizeText(result.defaultBranch)}`,
     `同步前提交：${result.previousDefaultCommit}`,

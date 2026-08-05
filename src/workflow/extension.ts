@@ -143,7 +143,7 @@ export function createSakuraExtension(
     pi.on("turn_start", async (_event, ctx) => {
       const reason = loopGuard.beginTurn();
       if (!reason) return;
-      ctx.ui.notify(`Sakura 已停止当前 Agent Loop：${reason}。`, "warning");
+      ctx.ui.notify(`Sakura 已停止当前 Agent Loop：${sanitizeText(reason)}。`, "warning");
       ctx.abort();
     });
 
@@ -170,7 +170,7 @@ export function createSakuraExtension(
           ctx.ui.notify(`Sakura 自动路由到：${selected.provider}/${selected.id}。`, "info");
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          ctx.ui.notify(`Sakura 自动路由失败，保留当前模型：${message}`, "warning");
+          ctx.ui.notify(`Sakura 自动路由失败，保留当前模型：${sanitizeText(message)}`, "warning");
         }
       });
     }
@@ -211,7 +211,7 @@ export function createSakuraExtension(
         pi.sendUserMessage(lastUser.content, { deliverAs: "followUp" });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        ctx.ui.notify(`备用模型切换失败：${message}`, "error");
+        ctx.ui.notify(`备用模型切换失败：${sanitizeText(message)}`, "error");
       }
     });
     pi.on("agent_settled", async () => stopLoopGuard());
@@ -276,7 +276,7 @@ export function createSakuraExtension(
             ctx.ui.notify(formatSakuraUsage(options.usageController!.getSessionStats(), ctx.model), "info");
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            ctx.ui.notify(`Sakura 用量统计读取失败：${message}`, "error");
+            ctx.ui.notify(`Sakura 用量统计读取失败：${sanitizeText(message)}`, "error");
           }
         },
       });
@@ -303,7 +303,7 @@ export function createSakuraExtension(
 
         const result = ctx.ui.setTheme(selected);
         if (!result.success) {
-          ctx.ui.notify(`Failed to change theme: ${result.error ?? "unknown error"}`, "error");
+          ctx.ui.notify(`Failed to change theme: ${sanitizeText(result.error ?? "unknown error")}`, "error");
           return;
         }
 
@@ -312,7 +312,7 @@ export function createSakuraExtension(
           await options.persistThemeSettings();
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          ctx.ui.notify(`Theme changed for this session but could not be saved: ${message}`, "error");
+          ctx.ui.notify(`Theme changed for this session but could not be saved: ${sanitizeText(message)}`, "error");
         }
       },
     });
@@ -325,7 +325,7 @@ export function createSakuraExtension(
             await ctx.modelRegistry.refresh();
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            ctx.ui.notify(`Sakura 模型目录刷新失败：${message}`, "error");
+            ctx.ui.notify(`Sakura 模型目录刷新失败：${sanitizeText(message)}`, "error");
             return;
           }
 
@@ -334,7 +334,7 @@ export function createSakuraExtension(
             const configError = ctx.modelRegistry.getError();
             ctx.ui.notify(
               configError
-                ? `Sakura models.json 无法读取：${configError}`
+                ? `Sakura models.json 无法读取：${sanitizeText(configError)}`
                 : "Sakura 当前没有可用模型，请先配置 models.json 或使用 /login 完成认证。",
               "error",
             );
@@ -366,11 +366,11 @@ export function createSakuraExtension(
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (message.includes("not found")) {
-              ctx.ui.notify(`Sakura 模型未找到：${reference}。`, "error");
+              ctx.ui.notify(`Sakura 模型未找到：${sanitizeText(reference)}。`, "error");
             } else if (message.includes("ambiguous")) {
-              ctx.ui.notify(`Sakura 模型引用不明确：${reference}。请使用 provider/model。`, "error");
+              ctx.ui.notify(`Sakura 模型引用不明确：${sanitizeText(reference)}。请使用 provider/model。`, "error");
             } else {
-              ctx.ui.notify(`Sakura 模型切换失败：${message}`, "error");
+              ctx.ui.notify(`Sakura 模型切换失败：${sanitizeText(message)}`, "error");
             }
           }
         },
@@ -447,7 +447,7 @@ export function createSakuraExtension(
             ctx.ui.notify("用法：/sakura-routing [status|on|off|set|clear|fallback|strategy]", "error");
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            ctx.ui.notify(`Sakura 路由配置保存失败：${message}`, "error");
+            ctx.ui.notify(`Sakura 路由配置保存失败：${sanitizeText(message)}`, "error");
           }
         },
       });
@@ -478,7 +478,7 @@ export function createSakuraExtension(
             ctx.ui.notify("用法：/sakura-config [status|validate|migrate <Pi agent 目录>]", "error");
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            ctx.ui.notify(`Sakura Provider 配置操作失败：${message}`, "error");
+            ctx.ui.notify(`Sakura Provider 配置操作失败：${sanitizeText(message)}`, "error");
           }
         },
       });
@@ -495,7 +495,7 @@ export function createSakuraExtension(
               ctx.ui.notify(renderSakuraSessionTimeline(result), result.status === "not_available" ? "error" : "info");
             } catch (error) {
               const message = error instanceof Error ? error.message : String(error);
-              ctx.ui.notify(`Sakura 会话回读失败：${message}`, "error");
+              ctx.ui.notify(`Sakura 会话回读失败：${sanitizeText(message)}`, "error");
             }
             return;
           }
@@ -505,7 +505,7 @@ export function createSakuraExtension(
             ctx.ui.notify(renderSakuraSessionHistory(result), result.status === "not_available" ? "error" : "info");
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            ctx.ui.notify(`Sakura 会话查询失败：${message}`, "error");
+            ctx.ui.notify(`Sakura 会话查询失败：${sanitizeText(message)}`, "error");
           }
         },
       });
@@ -517,7 +517,7 @@ export function createSakuraExtension(
           await options.persistModelSettings!();
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          ctx.ui.notify(`模型已切换，但 Sakura 配置未能保存：${message}`, "error");
+          ctx.ui.notify(`模型已切换，但 Sakura 配置未能保存：${sanitizeText(message)}`, "error");
         }
       });
     }
