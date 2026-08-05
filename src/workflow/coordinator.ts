@@ -1,9 +1,17 @@
 import { resolve } from "node:path";
 
-import type { GitPreparationResult } from "../git/service.js";
+import type {
+  GitCommitResult,
+  GitMergeResult,
+  GitPreparationResult,
+  GitPullRequestResult,
+  GitPushResult,
+  GitRollbackResult,
+} from "../git/service.js";
 import {
   assertValidRequirementDraft,
   hashRequirements,
+  sanitizeChangeImpactReport,
   sanitizeRequirementDraft,
   sanitizeText,
   TaskStateConflictError,
@@ -11,7 +19,7 @@ import {
 } from "./task-store.js";
 import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan.js";
 import type { CheckRunResult } from "../review/service.js";
-import type { GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewReport, TaskPlan, TaskState } from "./types.js";
+import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewReport, TaskPlan, TaskState } from "./types.js";
 
 const MUTATION_IN_FLIGHT_REASON = "Mutation completion is not durably confirmed; verify the change and resubmit requirements to recover before further mutations";
 const GIT_PREPARATION_IN_FLIGHT_REASON = "Git workspace preparation is in progress; verify the repository state before allowing mutations";
@@ -41,6 +49,7 @@ export class TaskCoordinator {
     return this.state.stage === "implementing"
       && this.state.plan !== undefined
       && this.state.git?.status === "prepared"
+      && (this.state.git.delivery === undefined || (this.state.git.delivery.status === "ready" && this.state.git.delivery.inFlight === undefined))
       && this.state.quality?.approval !== "required";
   }
 
@@ -144,6 +153,7 @@ export class TaskCoordinator {
         developmentBranch: result.developmentBranch,
         syncedCommit: result.syncedCommit,
         preparedAt: result.preparedAt,
+        delivery: { status: "ready" },
       };
       const updatedAt = new Date().toISOString();
       await this.persist({ ...this.state, git, updatedAt });
@@ -173,6 +183,165 @@ export class TaskCoordinator {
       };
       const updatedAt = new Date().toISOString();
       await this.persist({ ...this.state, git, updatedAt });
+    });
+  }
+
+  async approveGitDelivery(operation: GitApprovalOperation): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.state.stage !== "implementing" || !this.state.plan || this.state.git?.status !== "prepared") {
+        throw new Error("Git delivery approval requires a prepared development branch and task plan");
+      }
+      const delivery = this.state.git.delivery ?? { status: "ready" as const };
+      const updatedAt = new Date().toISOString();
+      const nextDelivery: GitDeliveryState = {
+        ...delivery,
+        approval: {
+          operation,
+          requirementRevision: this.state.requirementRevision,
+          approvedAt: updatedAt,
+        },
+      };
+      await this.persist({
+        ...this.state,
+        git: { ...this.state.git, delivery: nextDelivery },
+        updatedAt,
+      });
+    });
+  }
+
+  async assertGitDeliveryReady(operation: GitApprovalOperation): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, operation);
+    });
+  }
+
+  async beginGitDelivery(operation: GitApprovalOperation): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, operation);
+      assertGitApproval(this.state, operation);
+      const delivery = this.state.git!.delivery ?? { status: "ready" as const };
+      const updatedAt = new Date().toISOString();
+      const nextDelivery: GitDeliveryState = {
+        ...delivery,
+        inFlight: { operation, startedAt: updatedAt },
+      };
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery: nextDelivery }, updatedAt });
+    });
+  }
+
+  async failGitDelivery(reason: string): Promise<void> {
+    await this.enqueue(async () => {
+      const delivery = this.state.git?.delivery;
+      if (!delivery?.inFlight) return;
+      const updatedAt = new Date().toISOString();
+      const nextDelivery: GitDeliveryState = {
+        ...delivery,
+        status: "blocked",
+        blockedReason: sanitizeText(reason),
+      };
+      delete nextDelivery.approval;
+      delete nextDelivery.inFlight;
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery: nextDelivery }, updatedAt });
+    });
+  }
+
+  async recordGitCommit(result: GitCommitResult): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, "commit", true);
+      assertGitInFlight(this.state, "commit");
+      assertGitApproval(this.state, "commit");
+      const updatedAt = result.committedAt;
+      const delivery: GitDeliveryState = {
+        status: "committed",
+        commitSha: result.commitSha,
+        commitMessage: sanitizeText(result.message),
+        changedFiles: result.changedFiles.map(sanitizeText),
+        committedAt: updatedAt,
+      };
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery }, updatedAt });
+    });
+  }
+
+  async recordGitPush(result: GitPushResult): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, "push", true);
+      assertGitInFlight(this.state, "push");
+      assertGitApproval(this.state, "push");
+      const current = this.state.git!.delivery!;
+      const updatedAt = result.pushedAt;
+      const delivery: GitDeliveryState = {
+        ...current,
+        status: "pushed",
+        commitSha: result.commitSha,
+        pushedAt: updatedAt,
+      };
+      delete delivery.approval;
+      delete delivery.inFlight;
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery }, updatedAt });
+    });
+  }
+
+  async recordGitPullRequest(result: GitPullRequestResult): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, "create_pr", true);
+      assertGitInFlight(this.state, "create_pr");
+      assertGitApproval(this.state, "create_pr");
+      const updatedAt = result.createdAt;
+      const delivery: GitDeliveryState = {
+        ...this.state.git!.delivery!,
+        status: "pr_open",
+        pullRequest: {
+          number: result.number,
+          url: sanitizeText(result.url),
+          title: sanitizeText(result.title),
+          baseBranch: sanitizeText(result.baseBranch),
+          headBranch: sanitizeText(result.headBranch),
+          status: "open",
+          createdAt: updatedAt,
+        },
+      };
+      delete delivery.approval;
+      delete delivery.inFlight;
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery }, updatedAt });
+    });
+  }
+
+  async recordGitMerge(result: GitMergeResult): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, "merge", true);
+      assertGitInFlight(this.state, "merge");
+      assertGitApproval(this.state, "merge");
+      const current = this.state.git!.delivery!;
+      if (current.pullRequest?.number !== result.number) throw new Error("Merged Pull Request does not match the persisted PR");
+      const updatedAt = result.mergedAt;
+      const delivery: GitDeliveryState = {
+        ...current,
+        status: "merged",
+        mergedAt: updatedAt,
+        pullRequest: { ...current.pullRequest, status: "merged", mergedAt: updatedAt },
+      };
+      delete delivery.approval;
+      delete delivery.inFlight;
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery }, updatedAt });
+    });
+  }
+
+  async recordGitRollback(result: GitRollbackResult): Promise<void> {
+    await this.enqueue(async () => {
+      assertGitDeliveryPreconditions(this.state, "rollback", true);
+      assertGitInFlight(this.state, "rollback");
+      assertGitApproval(this.state, "rollback");
+      const updatedAt = result.createdAt;
+      const delivery: GitDeliveryState = {
+        ...this.state.git!.delivery!,
+        status: "rolled_back",
+        rollbackTargetCommitSha: result.revertedCommitSha,
+        rollbackCommitSha: result.rollbackCommitSha,
+        rollbackBranch: sanitizeText(result.branch),
+      };
+      delete delivery.approval;
+      delete delivery.inFlight;
+      await this.persist({ ...this.state, git: { ...this.state.git!, delivery }, updatedAt });
     });
   }
 
@@ -233,7 +402,12 @@ export class TaskCoordinator {
         })),
         updatedAt: new Date().toISOString(),
       };
-      const nextQuality: QualityState = { ...quality, checks, updatedAt: checks.updatedAt };
+      const nextQuality: QualityState = {
+        ...quality,
+        ...(result.impact === undefined ? {} : { impact: sanitizeChangeImpactReport(result.impact) }),
+        checks,
+        updatedAt: checks.updatedAt,
+      };
       await this.persist({ ...this.state, quality: nextQuality, updatedAt: nextQuality.updatedAt });
     });
   }
@@ -334,6 +508,9 @@ export class TaskCoordinator {
         ...this.state,
         stage: "implementing",
         quality: createQualityState(this.state.requirementRevision, this.state.changedFiles),
+        ...(this.state.git?.status === "prepared"
+          ? { git: { ...this.state.git, delivery: { status: "ready" as const } } }
+          : {}),
         updatedAt: new Date().toISOString(),
       };
       delete nextState.blockedReason;
@@ -390,6 +567,45 @@ function createNotPreparedGitState(requirementRevision: number): GitPreparationS
     requirementRevision,
     status: "not_prepared",
   };
+}
+
+function assertGitDeliveryPreconditions(state: TaskState, operation: GitApprovalOperation, allowInFlight = false): void {
+  if (state.stage !== "implementing" || !state.requirements || !state.plan || state.git?.status !== "prepared") {
+    throw new Error("Git delivery requires confirmed requirements, a task plan, and a prepared development branch");
+  }
+  const delivery = state.git.delivery ?? { status: "ready" as const };
+  if (delivery.inFlight !== undefined && (!allowInFlight || delivery.inFlight.operation !== operation)) {
+    throw new Error(`Git ${delivery.inFlight.operation} is already in progress`);
+  }
+  if (operation === "commit") {
+    if (state.plan.items.some((item) => item.status !== "completed")) throw new Error("Git commit requires every task plan item to be completed");
+    if (state.quality?.review.status !== "clean" && !(state.quality?.review.status === "findings" && state.quality.approval === "approved")) {
+      throw new Error("Git commit requires a clean or approved Review report");
+    }
+    if (state.quality.checks.status !== "passed") throw new Error("Git commit requires passed automated checks");
+    if (delivery.status !== "ready") throw new Error(`Git commit requires delivery status ready, current status is ${delivery.status}`);
+  } else if (operation === "push") {
+    if (delivery.status !== "committed") throw new Error("Git push requires a committed development branch");
+  } else if (operation === "create_pr") {
+    if (delivery.status !== "pushed") throw new Error("Creating a Pull Request requires a pushed development branch");
+  } else if (operation === "merge") {
+    if (delivery.status !== "pr_open" || delivery.pullRequest?.status !== "open") throw new Error("Merging requires an open Pull Request");
+  } else if (operation === "rollback") {
+    if (delivery.status !== "merged" || delivery.pullRequest?.status !== "merged") throw new Error("Rollback requires a merged Pull Request");
+  }
+}
+
+function assertGitInFlight(state: TaskState, operation: GitApprovalOperation): void {
+  if (state.git?.delivery?.inFlight?.operation !== operation) {
+    throw new Error(`Git ${operation} has no persisted in-flight operation`);
+  }
+}
+
+function assertGitApproval(state: TaskState, operation: GitApprovalOperation): void {
+  const approval = state.git?.delivery?.approval;
+  if (!approval || approval.operation !== operation || approval.requirementRevision !== state.requirementRevision) {
+    throw new Error(`Git ${operation} requires explicit user confirmation`);
+  }
 }
 
 function createQualityState(requirementRevision: number, changedFiles: string[]): QualityState {

@@ -2,7 +2,7 @@
 
 > 用途：作为 Sakura 后续设计、开发、测试和验收的长期参考清单。
 >
-> 更新时间：2026-08-02
+> 更新时间：2026-08-05
 
 ## 1. 使用方式
 
@@ -11,6 +11,23 @@
 安装后可使用 `sakura` 或简写命令 `skr` 启动同一个 Sakura Agent。
 
 联网搜索需要配置 `SAKURA_BRAVE_SEARCH_API_KEY`（也兼容 `BRAVE_SEARCH_API_KEY`）；抓取公开 URL 不需要搜索 Key。单次任务默认最多运行 40 个回合、10 分钟，可通过 `SAKURA_MAX_TURNS` 和 `SAKURA_MAX_DURATION_MS` 调整。
+
+模型和认证默认使用 Sakura 独立目录 `~/.sakura/agent`（可通过 `SAKURA_AGENT_DIR` 覆盖）。首次启动只从 Pi 复制 `models.json`、`auth.json` 和 `settings.json`，之后不再持续同步。交互中可使用 Pi 内置 `/model`，也可使用 Sakura 专属 `/sakura-model` 或 `/sakura-model provider/model` 手动切换；`/sakura-status` 会显示当前 Provider 和模型。自动路由默认关闭，可使用 `/sakura-routing on|off`，并通过 `/sakura-routing set <任务类型> <provider/model>` 和 `/sakura-routing fallback <provider/model...>` 配置；配置保存在 Sakura 独立目录的 `routing.json`。
+
+可选的 RAG Embedding 配置保存在 Sakura 独立目录的 `knowledge.json`，只引用该目录 `models.json` 中已有的 Provider/模型，不把密钥写入知识配置。例如：
+
+```json
+{
+  "embedding": {
+    "provider": "openai",
+    "model": "text-embedding-3-small",
+    "dimensions": 1536,
+    "batchSize": 32
+  }
+}
+```
+
+未配置 `knowledge.json`、模型认证失败、网络请求失败或向量维度不一致时，Sakura 保留关键词检索，不会因为 Embedding 不可用而阻断项目理解。
 
 状态标记：
 
@@ -41,21 +58,21 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 ### 3.1 模型与推理
 
-- [ ] Provider 抽象和统一模型接口
-- [ ] 多模型手动切换
-- [ ] 按任务自动选择模型
-- [ ] 质量、速度、成本策略
+- [~] Provider 抽象和统一模型接口（由 Pi ModelRuntime 提供，Sakura 已隔离配置但尚未自定义 Provider 协议）
+- [x] 多模型手动切换（Pi `/model` 与 Sakura `/sakura-model`）
+- [x] 按任务自动选择模型（可配置 coding/review/analysis/general 路由，默认关闭）
+- [~] 质量、速度、成本策略（`/sakura-routing strategy cost|quality|balanced` 已按模型目录价格、推理能力、上下文窗口和最大输出做确定性选择；无延迟数据时不推断速度）
 - [~] 流式输出（由 Pi 交互运行时提供，Sakura 尚未自定义流式协议）
 - [~] 多轮对话（由 Pi Agent Loop 提供）
 - [~] 文本、图片等多模态输入（图片需求路径已支持，能力依赖模型）
-- [ ] 超时、重试、限流和模型降级策略
-- [ ] Token、费用和上下文窗口统计
+- [~] 超时、重试、限流和模型降级策略（瞬时错误沿用 Pi 原生重试；确定性 Provider 错误按 Sakura 备用模型顺序重试，细粒度预算和限流待补充）
+- [x] Token、费用和上下文窗口统计（`/sakura-usage` 读取 Pi SessionStats，覆盖会话累计 Token、费用和当前上下文占用）
 
 ### 3.2 Agent Loop 与任务执行
 
 - [~] 观察 → 工具调用 → 结果处理 → 继续执行（由 Pi 底座提供）
-- [~] 结构化任务计划和依赖管理（已支持模型提交计划、依赖校验和修改前强制门禁，自动拆解仍待补充）
-- [ ] 子任务并行执行
+- [~] 结构化任务计划和依赖管理（已支持 `suggest_plan` 确定性拆解、`task_readiness` 就绪任务发现、里程碑、子任务、依赖校验和修改前强制门禁；模型语义拆解仍待补充）
+- [~] 子任务并行预览（`task_readiness` 根据依赖和作用范围给出只读并行候选；实际并发执行和资源配额仍待补充）
 - [~] 中断、恢复、重试和循环检测（Pi 提供基础能力，Sakura 已增加回合和时间保护）
 - [~] 最大步数、预算和执行时间限制（已实现回合数和时间限制，费用预算待补充）
 - [ ] 多 Agent / Subagent 协作
@@ -81,11 +98,12 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 有边界的目录结构树扫描
 - [x] 深度、条目数和工作区范围限制
 - [x] 符号链接越界和恶意仓库内容防护
-- [ ] AST 分析
-- [ ] 依赖图和调用链分析
-- [ ] 符号索引
+- [~] AST 分析（已支持 TypeScript/JavaScript 导入 AST 与 `inspect_symbols` 符号提取，语义级分析仍待补充）
+- [~] 依赖图和调用链分析（已支持 `inspect_symbols` 相对导入依赖图和基于静态标识符的同文件/具名导入调用边，动态调用、方法分派和完整调用链仍待补充）
+- [x] 有边界的符号索引（`inspect_symbols` 支持 TypeScript/JavaScript 顶层函数、类、接口、类型、枚举、变量和导出标记查询）
+- [~] 符号索引增量更新（会话内复用未变化文件并清理删除文件，跨进程持久化和更细粒度依赖失效仍待补充）
 - [ ] LSP / 类型系统集成
-- [ ] 测试与实现的关联分析
+- [~] 测试与实现的关联分析（已支持依赖图传播到受影响测试和脚本选择）
 - [ ] 代码结构可视化
 
 ### 3.5 需求分析与规划
@@ -97,10 +115,10 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 为不明确问题提供多个合理假设
 - [x] 用户确认需求后才允许修改
 - [x] 重新提交需求时使旧确认失效
-- [~] 需求清单可作为执行边界，并可生成结构化任务计划；未提交计划不得修改代码
-- [~] 任务依赖和进度跟踪（已支持依赖顺序与状态持久化，里程碑仍待补充）
-- [ ] 变更影响分析
-- [ ] 需求与代码、测试、提交的追踪关系
+- [~] 需求清单可作为执行边界，并可通过 `suggest_plan` 生成结构化任务计划；未提交计划不得修改代码
+- [~] 任务依赖和进度跟踪（已支持依赖顺序、里程碑状态同步、状态持久化和作用范围不冲突的并行预览；实际并行编排仍待补充）
+- [x] 变更影响分析（基于 AST 依赖图识别受影响文件，配置/未知变更自动升级为完整检查）
+- [x] 需求与代码、测试、提交的追踪关系（`trace_requirements` 提供确定性只读映射和未关联项告警）
 
 ### 3.6 编码与修改
 
@@ -112,17 +130,17 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [ ] 自动格式化和 lint 修复编排
 - [ ] 自动补充单元测试
 - [ ] 多文件变更计划和冲突检测
-- [ ] 失败回滚和变更预览
+- [~] 失败回滚和变更预览（Git 交付提供 commit 预览和受控 revert，完整冲突回滚编排仍待补充）
 
 ### 3.7 测试、验证与 Code Review
 
 - [x] 基础自动化测试和类型检查
 - [x] 构建验证和依赖安全审计
 - [x] 工具结果、异常路径和并发状态测试
-- [~] 自动识别新增代码的潜在问题（Diff 和结构化报告已具备，语义判断仍由 Agent 完成）
+- [~] 自动识别新增代码的潜在问题（`review_changes` 对新增行提供凭据字面量、eval、显式 any、调试输出等有限静态提示；语义判断仍由 Agent 完成）
 - [x] Diff 级 Code Review（`review_changes` 已覆盖已跟踪和未跟踪文件）
 - [x] 严重级别、文件位置和修复建议（`submit_review` 校验并持久化字段）
-- [~] 自动运行项目已有 check、test、build 脚本（`run_checks` 支持受控脚本和变更相关测试选择）
+- [~] 自动运行项目已有 check、test、build 脚本（`run_checks` 支持受控脚本、AST 影响分析和变更相关测试选择，脚本生态仍有限）
 - [x] 回归测试选择（按变更路径匹配 `test:*` 脚本）
 - [~] 失败诊断（已覆盖类型、断言、Lint、超时和环境错误的启发式分类）
 - [ ] 性能、安全和覆盖率检查
@@ -133,27 +151,27 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] Git 状态和分支状态读取
 - [x] pull 最新代码（限定为 fetch + `pull --ff-only`）
 - [x] 创建独立开发分支（`sakura/feat/*`、`sakura/fix/*` 或 `sakura/task/*`）
-- [~] 保护 `main` / 主分支（已完成准备流程和 mutation 门禁，commit、push、合并仍待后续）
-- [ ] 生成和审核 commit
-- [ ] push 前检查
-- [ ] Pull Request 创建
-- [ ] 合并前测试和审批
-- [ ] 冲突分析与辅助解决
-- [ ] 合并、回滚和变更日志
+- [x] 保护 `main` / 主分支（交付工具只允许 `sakura/*` 开发分支）
+- [x] 生成和审核 commit（任务完成、Review、测试和用户确认门禁）
+- [x] push 前检查（工作区干净、分支校验和显式确认）
+- [~] Pull Request 创建（GitHub API 已支持，需要配置 GitHub Token）
+- [~] 合并前测试和审批（Sakura 侧门禁已支持，仓库保护规则由 GitHub 负责）
+- [~] 冲突分析与辅助解决（阻断并报告原因，自动辅助解决仍待补充）
+- [~] 合并、回滚和变更日志（GitHub 合并和受控 revert 已支持，完整回滚 PR/变更日志仍待补充）
 
 ### 3.9 记忆、持久化与 RAG
 
 - [x] 需求、确认、版本和 changed files 持久化
 - [x] CAS 并发保护和跨进程锁
 - [x] 崩溃后 fail-closed 恢复
-- [~] Pi SessionManager 提供会话管理；Sakura 尚无独立对话记忆层
-- [ ] 完整持久化对话查询
-- [ ] 用户长期记忆
-- [ ] 项目长期记忆
-- [ ] 文档导入、切分和元数据管理
-- [ ] 向量数据库和 embedding
-- [ ] 混合检索、重排和来源引用
-- [ ] 知识更新、删除、去重和权限隔离
+- [~] Pi SessionManager 提供会话管理；Sakura 已支持仅限当前工作区的持久化会话查询和受限时间线回读（`session_search`、`session_read`、`/sakura-history`）
+- [~] 完整持久化对话查询（已有受限 JSONL 会话搜索与时间线回读；语义检索、跨会话聚合和完整导出仍待补充）
+- [~] 用户长期记忆（已支持独立 `user_memory_status`、`user_memory_search`、`user_memory_save`、`user_memory_delete`；自动抽取和多用户隔离仍待补充）
+- [x] 项目长期记忆 MVP（`memory_status`、`memory_search`、`memory_save`、`memory_delete`；本地 JSON、工作区隔离、过期过滤、敏感信息拒绝和显式确认门禁）
+- [~] 文档导入、切分和元数据管理（`knowledge_index` 已支持项目级白名单文件、行切分、hash 和来源元数据）
+- [~] 向量数据库和 embedding（已支持按 chunk hash 增量生成 Embedding，并在 Sakura `knowledge/` 下以受限权限保存本地向量；暂未引入独立向量数据库）
+- [~] 混合检索、重排和来源引用（已支持关键词/向量混合排序、本地 MMR 确定性重排、近重复片段抑制、失败回退、安全的 `pathPrefix` 范围过滤及来源路径、行号和索引更新时间；远程重排模型待补）
+- [~] 知识更新、删除、去重和权限隔离（源码索引已支持 hash 增量更新、删除文件清理、过期索引检测和按规范化工作区隔离；项目记忆已支持显式删除和工作区隔离，更细粒度 ACL 待补）
 
 ### 3.10 安全与权限
 
@@ -188,9 +206,9 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 自动化测试
 - [x] 构建和依赖审计
 - [x] Sakura 独立配置目录，并在首次启动时复制 Pi 的模型、认证和设置
-- [ ] Provider、模型和工具配置管理
+- [~] Provider、模型和工具配置管理（Provider/模型从 Sakura `models.json` 加载，认证使用 Sakura `auth.json`，选择结果写入 Sakura `settings.json`；`/sakura-config status|validate` 提供脱敏校验，`migrate` 提供先校验、默认不覆盖的 Pi 配置迁移，交互式编辑器和 JSONC 完整兼容仍待补充）
 - [ ] 结构化日志和 Trace
-- [ ] Token、费用、延迟和成功率指标
+- [~] Token、费用、延迟和成功率指标（Token/费用/上下文已可通过 `/sakura-usage` 查看，延迟、成功率和持久化指标待补充）
 - [ ] 失败样本收集和回放
 - [ ] Agent 基准评测集
 - [ ] 安全回归测试集
@@ -207,22 +225,27 @@ Sakura 以以下组合构成完整 Coding Agent：
 - 文本/图片需求拆解、Bug/功能/NFR 分类和假设问题。
 - 需求提交、用户确认和确认版本失效机制。
 - 文件、Bash、工作区路径和不可信资源安全门禁。
-- 受控 Git 工作区准备：检查脏工作区、fetch 远端、识别默认分支、`pull --ff-only`、创建独立开发分支，并在每次修改前复核分支与同步提交；失败时 fail-closed。
+- 受控 Git 工作区和交付：检查脏工作区、fetch 远端、识别默认分支、`pull --ff-only`、创建独立开发分支；支持状态、commit 预览、commit、开发分支 push、GitHub PR 创建/合并和受控 revert，并在交付前强制 Review、测试及用户确认；失败时 fail-closed。
 - 持久化任务状态、CAS 并发保护和崩溃后 fail-closed。
 - 工具结果和敏感信息递归脱敏。
 - 只读联网搜索、公开 URL 抓取和 Agent Loop 回合/时间保护。
-- 需求确认后的结构化任务计划、依赖顺序校验和进度持久化。
+- 需求确认后的结构化任务计划、`suggest_plan` 确定性拆解、里程碑/子任务依赖校验和进度持久化。
+- `task_readiness` 串行任务就绪发现，展示当前任务、下一任务、可执行任务、依赖阻塞原因和作用范围不冲突的并行预览（仅只读，不自动并发）。
+- `trace_requirements` 需求追踪工具，将需求映射到任务、变更文件、Review、回归测试和 Git 交付状态。
+- `inspect_symbols` 受边界限制的 TypeScript/JavaScript 符号、相对导入关系和静态调用边索引，支持路径、名称、文件数量、单文件字节数和刷新选项。
 - Sakura 使用独立的 `~/.sakura/agent` 配置和会话目录，首次启动可从 Pi 配置初始化；Skill 同时支持共享目录和 Sakura 专属目录。
-- 138 项自动化测试（含任务计划门禁、Review 持久化、硬确认、测试选择、失败诊断和 Git 工作区门禁覆盖），以及类型检查、构建和依赖审计。
+- Sakura 使用独立 Provider/模型目录，支持 `/model` 和 `/sakura-model` 手动切换，`/sakura-status` 显示当前选择；`/sakura-routing` 支持按任务类型自动选模型、配置备用模型并在确定性 Provider 错误后重试。
+- `user_memory_*` 提供独立于项目的用户偏好/工作习惯记忆，保存和删除均需 `confirmed=true`，不自动抽取且拒绝凭据。
+- 222 项自动化测试（含需求拆解、里程碑/子任务依赖、任务就绪发现与并行预览、需求追踪、符号索引与会话内增量缓存、Provider 配置校验/脱敏/迁移、Review 新增行静态提示、任务计划门禁、Review 持久化、硬确认、AST 变更影响分析、自动回归测试选择、失败诊断、Git 交付闭环、Sakura Provider/模型切换、自动路由与质量/成本策略、用量统计、本地知识索引、过期索引保护、Embedding 配置/HTTP 适配、增量向量、混合检索、确定性重排和失败回退、项目记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖、当前工作区持久化会话搜索与时间线回读、用户记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖），以及类型检查、构建和依赖审计。
 
 ### 当前明确缺口
 
-1. 多模型、Provider 切换和模型路由。
-2. 更完整的自动 Code Review 与测试验证（当前已完成报告持久化、硬确认、相关测试选择和启发式诊断；AST 级语义分析、覆盖率和更精确的失败归因仍待补充）。
-3. Git commit、push、PR、合并审批、冲突处理和回滚。
-4. 长期记忆、项目记忆和 RAG 向量知识库。
+1. Provider 配置文件的交互式编辑、JSONC 完整兼容，以及更细粒度的自动路由/预算策略。
+2. 更完整的自动 Code Review 与测试验证（当前已完成 Diff、导入依赖影响分析、相关测试选择、报告持久化、硬确认和启发式诊断；AST 级语义 Review、覆盖率和更精确的失败归因仍待补充）。
+3. Git 完整回滚 PR、冲突辅助解决和变更日志自动生成。
+4. 完整持久化对话、用户长期记忆和 RAG 知识库（当前已有当前工作区会话搜索、独立用户记忆 MVP、项目记忆与关键词 + 可选 Embedding 混合检索及本地重排；完整时间线、语义会话检索、独立向量数据库、远程重排、自动记忆抽取和多用户隔离仍待补）。
 5. AST、LSP、依赖图和调用链等深度代码理解。
-6. 自动任务拆解、里程碑、子任务和多 Agent 协作。
+6. 并行子任务、多 Agent 协作和更强的模型语义拆解。
 7. Token/费用/Trace、评测集和服务化部署。
 
 ## 5. 后续开发阶段建议
@@ -231,7 +254,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 目标：每次代码变更后自动发现问题，并用测试验证。
 
-当前增量已落地：`review_changes` 在工作区固定范围内读取受限 Git Diff（包括未跟踪文件），`submit_review` 持久化结构化报告并在有未解决发现时触发硬门禁，`run_checks` 依据变更文件选择受控检查脚本并保存失败诊断。后续重点是 AST 级 Review、覆盖率、回归测试影响图和更精确的失败归因。
+当前增量已落地：`review_changes` 在工作区固定范围内读取受限 Git Diff（包括未跟踪文件），并对新增行给出凭据字面量、eval、显式 any、调试输出等候选提示；`run_checks` 使用 TypeScript/JavaScript 导入 AST 构建反向依赖图，识别受影响文件和测试，在配置或未知变更时自动回退完整检查，并保存影响分析与失败诊断；`submit_review` 持久化结构化报告并在有未解决发现时触发硬门禁。静态提示必须由 Agent 结合上下文复核，后续重点是 AST 级语义 Review、覆盖率、调用链影响图和更精确的失败归因。
 
 完成标准：
 
@@ -246,7 +269,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 目标：所有代码交付都在开发分支完成，不直接破坏主分支。
 
-当前增量已落地：Git 准备工具会检查工作区、fetch 远端、识别默认分支并执行 `pull --ff-only`，再创建规范化的 Sakura 开发分支；Git 状态按需求版本持久化，修改前会复核当前分支和同步提交，失败时 fail-closed。中文标题无法生成安全 ASCII slug 时使用需求编号和短哈希回退。本增量不执行 commit、push、PR、合并或回滚。
+当前增量已落地：Git 准备工具会检查工作区、fetch 远端、识别默认分支并执行 `pull --ff-only`，再创建规范化的 Sakura 开发分支；交付工具提供 `git_status`、`git_commit_preview`、`git_commit`、`git_push`、`git_create_pr`、`git_merge_pr` 和 `git_rollback`，按需求、计划、Review、测试和用户确认顺序推进，Git 状态按需求版本持久化，失败时 fail-closed。中文标题无法生成安全 ASCII slug 时使用需求编号和短哈希回退。GitHub PR 操作需要 `SAKURA_GITHUB_TOKEN`、`GITHUB_TOKEN` 或 `GH_TOKEN`。
 
 完成标准：
 
@@ -261,10 +284,14 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 目标：让 Sakura 能按任务选择模型，并在失败时降级。
 
+当前增量已落地：Sakura 使用独立的 `models.json`、`auth.json`、`settings.json` 和 `routing.json`；首次启动从 Pi 复制一次模型/认证/设置，之后隔离运行。Pi 内置 `/model` 和 Sakura `/sakura-model` 都基于 Sakura 的可用 Provider/模型目录切换，切换结果持久化到 Sakura 配置；`/sakura-config status|validate` 对 Provider、模型、URL、输入类型、费用和重复 id 做脱敏校验，`/sakura-config migrate <Pi agent 目录>` 只迁移校验通过且 Sakura 目标不存在的 `models.json`；`/sakura-routing` 可开启默认关闭的 coding/review/analysis/general 路由，配置备用模型，或使用 `strategy cost|quality|balanced` 按模型目录元数据做确定性选择，并在确定性 Provider 错误后将原请求排队到下一个模型；`/sakura-usage` 展示会话累计 Token、费用、消息/工具数量和上下文窗口占用；不存在或未认证的模型不会替换当前模型。
+
 完成标准：
 
 - Provider 和模型配置不写死在业务逻辑中。
-- 支持手动切换和基于任务的自动路由。
+- 支持手动切换和基于任务的自动路由（已完成基础版本，默认关闭）。
+- 瞬时错误沿用 Pi 原生重试；确定性错误按备用模型顺序重试并展示原因。
+- 展示当前模型、会话 Token、费用和上下文窗口占用（已完成基础版本）。
 - 展示模型、Token、费用和失败原因。
 - 具备超时、重试、限流和降级策略。
 
@@ -272,15 +299,33 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 目标：让 Sakura 能持续理解用户、项目和团队知识。
 
+当前增量已落地：`knowledge_status`、`knowledge_index` 与 `knowledge_search` 组成一个可观察且具备过期保护的本地 RAG 基础闭环；`session_search` 可在 Sakura 持久化 JSONL 会话中按当前规范化工作区检索，`session_read` 和 `/sakura-history read <sessionId>` 可在同一边界内回读受限时间线，限制会话数量、文件大小、结果数和消息数，跳过符号链接与其他工作区，并对消息片段做脱敏。项目记忆与用户记忆分开保存：项目记忆通过 `memory_*` 按规范化工作区隔离，用户记忆通过 `user_memory_*` 保存在 Sakura 独立 agent 目录，只允许用户明确确认的非敏感偏好或工作习惯，保存和删除均需 `confirmed=true`。索引保存在 Sakura 独立目录的 `knowledge/` 下，按规范化工作区生成隔离键；只读取受支持的源码、文档和配置文本，跳过依赖目录、构建产物、凭据文件和二进制内容；文件使用 SHA-256 做增量复用，状态展示文件数、分块数、更新时间和过期路径，检索使用关键词匹配，已知目录时可用安全相对 `pathPrefix` 限定范围，并返回相对路径、行号范围、片段和索引更新时间；检测到源文件变更或删除时跳过旧片段并要求重新索引。可选 `knowledge.json` 会从 Sakura 自己的 Provider/模型目录解析 OpenAI-compatible Embedding，按 chunk hash 增量生成并以 `0600` 保存本地向量；`knowledge_search` 在向量可用时混合关键词和余弦相似度排序，再用本地 MMR 抑制近重复片段并增加来源多样性，结果返回 rank 与 `rerankStrategy`；Embedding 未配置或失败时明确回退关键词检索。当前仍不引入独立向量数据库、远程重排服务或自动记忆写入，避免把外部网络、费用和复杂迁移带入基础索引。
+
 完成标准：
 
-- 对话、任务、项目记忆分层存储。
+- 对话、任务、项目记忆和用户记忆分层存储；项目记忆与用户记忆 MVP 已落地，完整对话时间线/语义查询和自动记忆抽取待补。
 - 文档导入、切分、索引和删除可追踪。
 - 检索结果包含来源和更新时间。
 - 权限隔离，不能把其他项目知识带入当前项目。
-- 用户可以查看、修改和删除记忆。
+- 用户可以查看、搜索和删除项目记忆；保存和删除必须显式确认，直接修改既有记忆暂不支持。
 
-### Phase 6：深度代码理解
+### Phase 6：需求拆解与任务编排
+
+目标：把已确认的需求转成可检查、可追踪、按依赖推进的执行计划。
+
+当前增量已落地：`suggest_plan` 在需求确认后生成确定性的“理解 → 实现 → 验证 → Review”任务图；每条需求对应检查、实现和验证子任务，计划包含里程碑、作用范围、验收标准和依赖关系。`task_readiness` 根据依赖和状态返回当前任务、下一可执行任务、其他就绪任务及阻塞原因，并按规范化作用范围生成只读并行候选，遇到空范围、父子路径或通配范围时保持串行；`trace_requirements` 可进一步把需求、任务、变更文件、Review、回归测试和 Git 交付状态串起来，并报告未关联文件或 Review。提交计划时校验需求引用、任务引用、重复分配、依赖环和里程碑状态；更新子任务时同步里程碑状态，并继续保持单任务串行执行。当前新增 `inspect_symbols`，在安全工作区边界内索引 TypeScript/JavaScript 顶层符号、相对导入边和可解析的静态调用边，并支持确定性过滤、截断、刷新和会话内增量缓存；LSP、动态调用/方法分派、跨进程索引持久化、实际并行执行、多 Agent 协作和更强的模型语义拆解仍待补充。
+
+完成标准：
+
+- 能在需求确认后预览拆解结果，用户确认后再提交计划。
+- Bug 与功能需求都能映射到检查、实现、验证和 Review 子任务。
+- 每个子任务都有需求引用、范围、验收标准和依赖。
+- 里程碑状态与子任务进度一致，非法映射会被拒绝。
+- 能追踪需求对应的变更文件、回归测试、Review 和 Git 交付状态，并明确展示未关联项。
+- 能根据依赖状态找出当前任务、下一任务和阻塞原因，不越过未完成依赖。
+- 并行执行和多 Agent 协作有独立的资源、失败和人工确认边界。
+
+### Phase 7：深度代码理解
 
 目标：从“目录扫描”升级到“理解代码关系”。
 
@@ -291,7 +336,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 - 增量更新索引，不必每次全量扫描。
 - 遇到不支持的语言时明确说明能力边界。
 
-### Phase 7：产品化与可观测性
+### Phase 8：产品化与可观测性
 
 目标：让 Sakura 可稳定地被个人和团队使用。
 

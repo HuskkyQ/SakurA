@@ -2,17 +2,37 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { renderTaskPlan } from "./plan.js";
+import { createTaskPlanFromRequirements, renderTaskPlan } from "./plan.js";
 import { TaskCoordinator } from "./coordinator.js";
 
+const planItemParameters = Type.Object({
+  id: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
+  title: Type.String({ minLength: 1 }),
+  requirementIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+  dependsOn: Type.Array(Type.String({ minLength: 1 })),
+  status: Type.Literal("pending"),
+  milestoneId: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" })),
+  kind: Type.Optional(Type.Union([
+    Type.Literal("inspect"),
+    Type.Literal("implement"),
+    Type.Literal("test"),
+    Type.Literal("review"),
+  ])),
+  scope: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+  acceptanceCriteria: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })),
+}, { additionalProperties: false });
+
+const milestoneParameters = Type.Object({
+  id: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
+  title: Type.String({ minLength: 1 }),
+  requirementIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+  taskIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+  status: Type.Literal("pending"),
+}, { additionalProperties: false });
+
 const submitPlanParameters = Type.Object({
-  items: Type.Array(Type.Object({
-    id: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
-    title: Type.String({ minLength: 1 }),
-    requirementIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
-    dependsOn: Type.Array(Type.String({ minLength: 1 })),
-    status: Type.Literal("pending"),
-  }, { additionalProperties: false }), { minItems: 1 }),
+  items: Type.Array(planItemParameters, { minItems: 1 }),
+  milestones: Type.Optional(Type.Array(milestoneParameters, { minItems: 1 })),
 }, { additionalProperties: false });
 
 const updatePlanParameters = Type.Object({
@@ -21,7 +41,28 @@ const updatePlanParameters = Type.Object({
   note: Type.Optional(Type.String({ minLength: 1 })),
 }, { additionalProperties: false });
 
+const suggestPlanParameters = Type.Object({}, { additionalProperties: false });
+
 export function registerPlanTools(pi: ExtensionAPI, coordinator: TaskCoordinator): void {
+  pi.registerTool<typeof suggestPlanParameters>({
+    name: "suggest_plan",
+    label: "Suggest Task Plan",
+    description: "Generate a deterministic milestone and subtask graph from confirmed Sakura requirements without persisting it.",
+    parameters: suggestPlanParameters,
+    executionMode: "sequential",
+    async execute() {
+      const snapshot = coordinator.snapshot;
+      if (snapshot.stage !== "implementing" || !snapshot.requirements) {
+        throw new Error("Task plan suggestions require confirmed requirements");
+      }
+      const plan = createTaskPlanFromRequirements(snapshot.requirements, snapshot.requirementRevision);
+      return {
+        content: [{ type: "text" as const, text: renderTaskPlan(plan) }],
+        details: plan,
+      };
+    },
+  });
+
   pi.registerTool<typeof submitPlanParameters>({
     name: "submit_plan",
     label: "Submit Task Plan",
@@ -34,6 +75,7 @@ export function registerPlanTools(pi: ExtensionAPI, coordinator: TaskCoordinator
         version: 1,
         requirementRevision: snapshot.requirementRevision,
         items: params.items,
+        ...(params.milestones === undefined ? {} : { milestones: params.milestones }),
         updatedAt: new Date().toISOString(),
       });
       const next = coordinator.snapshot;

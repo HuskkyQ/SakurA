@@ -3,7 +3,11 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
-import type { CheckDiagnostic } from "../workflow/types.js";
+import type { ChangeImpactReport, CheckDiagnostic } from "../workflow/types.js";
+import { analyzeChangeImpact } from "./impact.js";
+
+export { analyzeChangeImpact } from "./impact.js";
+export type { AnalyzeChangeImpactOptions } from "./impact.js";
 
 const execFile = promisify(execFileCallback);
 
@@ -12,6 +16,7 @@ const DEFAULT_COMMAND_OUTPUT_BYTES = 96 * 1024;
 const DEFAULT_CHECK_TIMEOUT_MS = 120_000;
 const MAX_UNTRACKED_FILES = 100;
 const MAX_UNTRACKED_FILE_BYTES = 128 * 1024;
+const MAX_HEURISTIC_FINDINGS = 100;
 const SUPPORTED_CHECKS = ["check", "test", "build"] as const;
 
 export type ReviewSnapshotStatus = "ready" | "not_available" | "incomplete";
@@ -22,7 +27,19 @@ export interface ReviewSnapshot {
   changedFiles: string[];
   diff: string;
   truncated: boolean;
+  heuristicFindings: ReviewHeuristicFinding[];
   warnings: string[];
+}
+
+export interface ReviewHeuristicFinding {
+  ruleId: "secret-literal" | "eval" | "explicit-any" | "console-log";
+  severity: "high" | "medium" | "low";
+  confidence: "high" | "medium";
+  file: string;
+  line: number;
+  title: string;
+  reason: string;
+  suggestion: string;
 }
 
 export interface ReviewSnapshotOptions {
@@ -46,6 +63,7 @@ export interface CheckResult {
 export interface CheckRunResult {
   status: CheckRunStatus;
   packageManager?: "pnpm" | "npm" | "yarn";
+  impact?: ChangeImpactReport;
   selectedChecks: string[];
   skippedChecks: string[];
   checks: CheckResult[];
@@ -78,6 +96,7 @@ export async function collectReviewSnapshot(
       changedFiles: [],
       diff: "",
       truncated: false,
+      heuristicFindings: [],
       warnings: [`Git repository unavailable: ${errorMessage(error)}`],
     };
   }
@@ -131,6 +150,7 @@ export async function collectReviewSnapshot(
     changedFiles,
     diff: bounded.text,
     truncated: bounded.truncated,
+    heuristicFindings: analyzeReviewHeuristics(bounded.text),
     warnings,
   };
 }
@@ -142,6 +162,11 @@ export async function runProjectChecks(
   const root = resolve(workspace);
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_COMMAND_OUTPUT_BYTES;
   const timeoutMs = options.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+  const impact = await analyzeChangeImpact(root, {
+    ...(options.changedFiles === undefined ? {} : { changedFiles: options.changedFiles }),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  const selectionFiles = [...new Set([...(options.changedFiles ?? []), ...impact.affectedFiles, ...impact.affectedTests])];
   let packageJson: { scripts?: Record<string, unknown> };
   try {
     packageJson = JSON.parse(await readFile(resolve(root, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
@@ -149,33 +174,36 @@ export async function runProjectChecks(
     if (isMissingFile(error)) {
       return {
         status: "not_configured",
+        impact,
         selectedChecks: [],
         skippedChecks: [],
         checks: [],
         diagnostics: [],
-        warnings: ["package.json not found"],
+        warnings: [...impact.warnings, "package.json not found"],
       };
     }
     return {
       status: "incomplete",
+      impact,
       selectedChecks: [],
       skippedChecks: [],
       checks: [],
       diagnostics: [],
-      warnings: [`Cannot read package.json: ${errorMessage(error)}`],
+      warnings: [...impact.warnings, `Cannot read package.json: ${errorMessage(error)}`],
     };
   }
 
   const scripts = packageJson.scripts ?? {};
-  const selection = selectCheckScripts(scripts, options.changedFiles ?? []);
+  const selection = selectCheckScripts(scripts, selectionFiles, impact.fullCheckRequired);
   if (selection.selected.length === 0) {
     return {
       status: "not_configured",
+      impact,
       selectedChecks: [],
       skippedChecks: selection.candidates,
       checks: [],
       diagnostics: [],
-      warnings: ["No supported check scripts found (check, test, build, or scoped test scripts)"],
+      warnings: [...impact.warnings, "No supported check scripts found (check, test, build, or scoped test scripts)"],
     };
   }
 
@@ -209,15 +237,16 @@ export async function runProjectChecks(
   return {
     status: checks.some((check) => check.status === "failed") ? "failed" : "passed",
     packageManager,
+    impact,
     selectedChecks: selection.selected,
     skippedChecks: selection.candidates.filter((name) => !selection.selected.includes(name)),
     checks,
     diagnostics,
-    warnings: [],
+    warnings: impact.warnings,
   };
 }
 
-function selectCheckScripts(scripts: Record<string, unknown>, changedFiles: string[]): { selected: string[]; candidates: string[] } {
+function selectCheckScripts(scripts: Record<string, unknown>, changedFiles: string[], fullCheckRequired = false): { selected: string[]; candidates: string[] } {
   const candidates = Object.keys(scripts)
     .filter((name) => (SUPPORTED_CHECKS as readonly string[]).includes(name) || /^test:[^\s:]+(?:[:/._-][^\s:]+)*$/u.test(name))
     .filter((name) => typeof scripts[name] === "string")
@@ -226,8 +255,10 @@ function selectCheckScripts(scripts: Record<string, unknown>, changedFiles: stri
   if (candidates.includes("check")) selected.push("check");
 
   const testCandidates = candidates.filter((name) => name === "test" || name.startsWith("test:"));
-  const scopedMatches = testCandidates.filter((name) => name !== "test" && matchesChangedFiles(name.slice("test:".length), changedFiles));
-  if (scopedMatches.length > 0) {
+  const scopedMatches = fullCheckRequired ? [] : testCandidates.filter((name) => name !== "test" && matchesChangedFiles(name.slice("test:".length), changedFiles));
+  if (fullCheckRequired && testCandidates.includes("test")) {
+    selected.push("test");
+  } else if (scopedMatches.length > 0) {
     selected.push(...scopedMatches);
   } else if (testCandidates.includes("test")) {
     selected.push("test");
@@ -314,6 +345,81 @@ function extractLocation(output: string): { file: string; line: number; column?:
 
 function firstOutputLine(output: string): string {
   return output.split(/\r?\n/u).map((line) => line.trim()).find(Boolean)?.slice(0, 300) ?? "";
+}
+
+function analyzeReviewHeuristics(diff: string): ReviewHeuristicFinding[] {
+  const findings: ReviewHeuristicFinding[] = [];
+  let file = "";
+  let lineNumber = 1;
+  const seen = new Set<string>();
+  for (const line of diff.split(/\r?\n/u)) {
+    const fileHeader = line.match(/^\+\+\+ b\/(.+)$/u);
+    if (fileHeader) {
+      file = fileHeader[1]!.replace(/[\u0000-\u001F\u007F\r\n]/gu, "?");
+      lineNumber = 1;
+      continue;
+    }
+    const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)/u);
+    if (hunk) {
+      lineNumber = Number(hunk[1]);
+      continue;
+    }
+    if (!line.startsWith("+") || line.startsWith("+++")) {
+      if (!line.startsWith("-") && !line.startsWith("diff ") && !line.startsWith("index ") && file) lineNumber += 1;
+      continue;
+    }
+    const added = line.slice(1);
+    addHeuristicFinding(findings, seen, file, lineNumber, added, /(?:api[_-]?key|password|secret|token)\s*[:=]\s*["'][^"'\r\n]{8,}["']/iu, {
+      ruleId: "secret-literal",
+      severity: "high",
+      confidence: "high",
+      title: "新增代码疑似包含硬编码凭据",
+      reason: "新增行匹配了常见凭据字段和值的形态，可能把密钥或 Token 写入源码。",
+      suggestion: "移除字面量，改用 Sakura 独立 auth.json、环境变量或受控凭据来源，并确认该行不是测试占位符。",
+    });
+    addHeuristicFinding(findings, seen, file, lineNumber, added, /\beval\s*\(/u, {
+      ruleId: "eval",
+      severity: "high",
+      confidence: "high",
+      title: "新增代码使用 eval",
+      reason: "eval 会执行动态文本，增加代码注入和不可审计行为风险。",
+      suggestion: "改用显式解析、白名单映射或安全的结构化 API。",
+    });
+    addHeuristicFinding(findings, seen, file, lineNumber, added, /:\s*any\b/u, {
+      ruleId: "explicit-any",
+      severity: "medium",
+      confidence: "medium",
+      title: "新增代码显式使用 any",
+      reason: "any 会绕过部分 TypeScript 类型检查，可能隐藏接口不一致。",
+      suggestion: "优先补充具体类型、unknown 加类型收窄，或说明受控边界。",
+    });
+    addHeuristicFinding(findings, seen, file, lineNumber, added, /\bconsole\.(?:log|debug|trace)\s*\(/u, {
+      ruleId: "console-log",
+      severity: "low",
+      confidence: "medium",
+      title: "新增代码包含调试输出",
+      reason: "console 输出可能泄露上下文或污染生产日志。",
+      suggestion: "确认是否为必要日志；若是，请使用项目既有日志接口并避免输出敏感数据。",
+    });
+    lineNumber += 1;
+  }
+  return findings;
+}
+
+function addHeuristicFinding(
+  findings: ReviewHeuristicFinding[],
+  seen: Set<string>,
+  file: string,
+  line: number,
+  source: string,
+  pattern: RegExp,
+  finding: Omit<ReviewHeuristicFinding, "file" | "line">,
+): void {
+  if (findings.length >= MAX_HEURISTIC_FINDINGS || !file || !pattern.test(source)) return;
+  const key = `${finding.ruleId}\0${file}\0${line}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  findings.push({ ...finding, file, line });
 }
 
 async function hasGitHead(workspace: string, signal?: AbortSignal): Promise<boolean> {

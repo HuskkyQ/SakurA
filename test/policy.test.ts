@@ -88,6 +88,29 @@ test("task plan tools require confirmed requirements while read-only tools remai
   }
   assert.equal(decideToolCall("implementing", "submit_plan", {}).allowed, true);
   assert.equal(decideToolCall("implementing", "update_plan", {}).allowed, true);
+  assert.equal(decideToolCall("implementing", "suggest_plan", {}).allowed, true);
+  assert.equal(decideToolCall("intake", "suggest_plan", {}).allowed, false);
+});
+
+test("project memory writes require an explicit confirmation flag while reads remain available", () => {
+  assert.equal(decideToolCall("intake", "memory_status", {}).allowed, true);
+  assert.equal(decideToolCall("intake", "memory_search", { query: "约定" }).allowed, true);
+  assert.equal(decideToolCall("intake", "memory_save", { title: "x", content: "y" }).allowed, false);
+  assert.match(
+    decideToolCall("intake", "memory_save", { title: "x", content: "y" }).reason ?? "",
+    /确认/u,
+  );
+  assert.equal(decideToolCall("intake", "memory_save", { title: "x", content: "y", confirmed: true }).allowed, true);
+  assert.equal(decideToolCall("completed", "memory_delete", { id: "mem-1", confirmed: true }).allowed, true);
+});
+
+test("user memory writes require an explicit confirmation flag while reads remain available", () => {
+  assert.equal(decideToolCall("intake", "user_memory_status", {}).allowed, true);
+  assert.equal(decideToolCall("intake", "user_memory_search", { query: "偏好" }).allowed, true);
+  assert.equal(decideToolCall("intake", "user_memory_save", { title: "x", content: "y" }).allowed, false);
+  assert.match(decideToolCall("intake", "user_memory_save", { title: "x", content: "y" }).reason ?? "", /确认/u);
+  assert.equal(decideToolCall("intake", "user_memory_save", { title: "x", content: "y", confirmed: true }).allowed, true);
+  assert.equal(decideToolCall("completed", "user_memory_delete", { id: "umem-1", confirmed: true }).allowed, true);
 });
 
 test("mutation tools require a submitted task plan after requirements are confirmed", () => {
@@ -125,6 +148,19 @@ test("allows Git preparation only after the plan and blocks code mutation before
   assert.equal(decideToolCall("implementing", "edit", {}, true, "not_required", "prepared").allowed, true);
 });
 
+test("allows Git delivery tools only at their persisted lifecycle stage", () => {
+  assert.equal(decideToolCall("intake", "git_status", {}).allowed, true);
+  assert.equal(decideToolCall("implementing", "git_commit", {}, true, "not_required", "prepared", "ready").allowed, true);
+  assert.equal(decideToolCall("implementing", "git_push", {}, true, "not_required", "prepared", "committed").allowed, true);
+  assert.equal(decideToolCall("implementing", "git_create_pr", {}, true, "not_required", "prepared", "pushed").allowed, true);
+  assert.equal(decideToolCall("implementing", "git_merge_pr", {}, true, "not_required", "prepared", "pr_open").allowed, true);
+  assert.equal(decideToolCall("implementing", "git_rollback", {}, true, "not_required", "prepared", "merged").allowed, true);
+  assert.equal(decideToolCall("implementing", "git_push", {}, true, "not_required", "prepared", "ready").allowed, false);
+  assert.equal(decideToolCall("implementing", "git_merge_pr", {}, true, "not_required", "prepared", "pushed").allowed, false);
+  assert.equal(decideToolCall("implementing", "git_commit", {}, true, "required", "prepared", "ready").allowed, false);
+  assert.equal(decideToolCall("implementing", "git_commit", {}, true, "not_required", "prepared", "ready", true).allowed, false);
+});
+
 test("extension turns the explicit Review approval input into a workflow approval", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-review-approval-"));
   let approvals = 0;
@@ -139,6 +175,26 @@ test("extension turns the explicit Review approval input into a workflow approva
     assert.equal(result.action, "transform");
     assert.match(result.text ?? "", /已确认 Review 修复/);
     assert.equal(approvals, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("extension turns each Git delivery confirmation into a persisted approval", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-policy-git-approval-"));
+  const approved: string[] = [];
+  const harness = createExtensionHarnessWithCoordinator(workspace, {
+    approveGitDelivery: async (operation: string) => { approved.push(operation); },
+  });
+
+  try {
+    const input = harness.handlers.get("input") as ((event: { text: string; source: "interactive" | "rpc" | "extension" }) => Promise<{ action: string; text?: string }>);
+    for (const [text, operation] of [["确认提交", "commit"], ["确认推送", "push"], ["确认创建 PR", "create_pr"], ["确认合并", "merge"], ["确认回滚", "rollback"]] as const) {
+      const result = await input({ text, source: "interactive" });
+      assert.equal(result.action, "transform");
+      assert.match(result.text ?? "", /已确认 Git/u);
+      assert.equal(approved.at(-1), operation);
+    }
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -169,7 +225,7 @@ test("extension blocks source mutations when the implementing state has no task 
 });
 
 test("read-only project tools remain available before confirmation", () => {
-  for (const toolName of ["read", "grep", "find", "ls", "inspect_project", "submit_requirements", "web_search", "fetch_url", "review_changes"]) {
+  for (const toolName of ["read", "grep", "find", "ls", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "user_memory_search", "user_memory_status", "session_search", "session_read", "submit_requirements", "web_search", "fetch_url", "review_changes", "trace_requirements", "task_readiness"]) {
     assert.equal(decideToolCall("intake", toolName, {}).allowed, true);
   }
 });
@@ -463,7 +519,7 @@ test("extension registers Sakura tools, preserves confirmation images, and recor
   });
 
   try {
-    assert.deepEqual(harness.tools.sort(), ["fetch_url", "inspect_project", "prepare_git_workspace", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
+    assert.deepEqual(harness.tools.sort(), ["fetch_url", "git_commit", "git_commit_preview", "git_create_pr", "git_merge_pr", "git_push", "git_rollback", "git_status", "inspect_project", "inspect_symbols", "prepare_git_workspace", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "suggest_plan", "task_readiness", "trace_requirements", "update_plan", "web_search"]);
     assert.deepEqual(harness.commands, ["sakura-status", "theme"]);
 
     const input = harness.handlers.get("input") as ((event: { text: string; images?: typeof images; source: "interactive" | "rpc" | "extension" }) => Promise<{ action: string; images?: typeof images }>);
@@ -1370,6 +1426,7 @@ function createExtensionHarnessWithCoordinator(
     beginBashMutation?: () => Promise<void>;
     completeBashMutation?: () => Promise<void>;
     approveReview?: () => Promise<void>;
+    approveGitDelivery?: (operation: string) => Promise<void>;
     refresh?: () => Promise<void>;
     snapshot?: { stage: string; plan?: unknown; quality?: { approval: string }; git?: GitPreparationState };
     gitService?: GitWorkspaceService;

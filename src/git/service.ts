@@ -6,6 +6,9 @@ import { promisify } from "node:util";
 const execGit = promisify(execFile);
 const MAX_OUTPUT_BYTES = 128 * 1024;
 const COMMAND_TIMEOUT_MS = 60_000;
+const GITHUB_TIMEOUT_MS = 30_000;
+
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export type GitPreparationErrorCode =
   | "not_repository"
@@ -21,6 +24,18 @@ export type GitPreparationErrorCode =
   | "branch_create_failed"
   | "verification_failed";
 
+export type GitDeliveryErrorCode =
+  | "invalid_message"
+  | "no_changes"
+  | "protected_branch"
+  | "commit_failed"
+  | "push_failed"
+  | "rollback_failed"
+  | "unsupported_remote"
+  | "github_credentials_missing"
+  | "github_request_failed"
+  | "github_response_invalid";
+
 export class GitPreparationError extends Error {
   constructor(
     readonly code: GitPreparationErrorCode,
@@ -29,6 +44,17 @@ export class GitPreparationError extends Error {
   ) {
     super(message);
     this.name = "GitPreparationError";
+  }
+}
+
+export class GitDeliveryError extends Error {
+  constructor(
+    readonly code: GitDeliveryErrorCode,
+    message: string,
+    readonly details: string[] = [],
+  ) {
+    super(message);
+    this.name = "GitDeliveryError";
   }
 }
 
@@ -53,9 +79,191 @@ export interface GitPreparationSnapshot {
   syncedCommit: string;
 }
 
+export interface GitStatusResult {
+  repositoryRoot: string;
+  currentBranch: string;
+  remoteName: string;
+  remoteUrl: string;
+  defaultBranch?: string;
+  changedFiles: string[];
+  clean: boolean;
+  headCommit: string;
+  ahead: number;
+  behind: number;
+}
+
+export interface GitCommitPreview {
+  repositoryRoot: string;
+  branch: string;
+  changedFiles: string[];
+  diffStat: string;
+}
+
+export interface GitCommitResult {
+  commitSha: string;
+  branch: string;
+  message: string;
+  changedFiles: string[];
+  committedAt: string;
+}
+
+export interface GitPushResult {
+  branch: string;
+  remoteName: string;
+  remoteUrl: string;
+  commitSha: string;
+  pushedAt: string;
+}
+
+export interface GitPullRequestResult {
+  number: number;
+  url: string;
+  title: string;
+  baseBranch: string;
+  headBranch: string;
+  createdAt: string;
+}
+
+export interface GitMergeResult {
+  number: number;
+  commitSha: string;
+  mergedAt: string;
+}
+
+export interface GitRollbackResult {
+  revertedCommitSha: string;
+  rollbackCommitSha: string;
+  branch: string;
+  createdAt: string;
+}
+
+export interface GitPullRequestInput {
+  owner: string;
+  repository: string;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+}
+
+export interface GitMergePullRequestInput {
+  owner: string;
+  repository: string;
+  number: number;
+  method?: "merge" | "squash" | "rebase";
+}
+
+export interface GitHubApiClientOptions {
+  token?: string;
+  fetchImpl?: FetchLike;
+  baseUrl?: string;
+}
+
+export class GitHubApiClient {
+  private readonly token: string | undefined;
+  private readonly fetchImpl: FetchLike;
+  private readonly baseUrl: string;
+
+  constructor(options: GitHubApiClientOptions = {}) {
+    this.token = options.token?.trim() || process.env.SAKURA_GITHUB_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.baseUrl = options.baseUrl ?? "https://api.github.com";
+  }
+
+  async createPullRequest(input: GitPullRequestInput, signal?: AbortSignal): Promise<GitPullRequestResult> {
+    const payload = await this.request("POST", `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}/pulls`, {
+      title: input.title,
+      head: input.head,
+      base: input.base,
+      body: input.body,
+    }, signal);
+    if (!isRecord(payload) || !Number.isSafeInteger(payload.number) || (payload.number as number) < 1
+      || typeof payload.html_url !== "string" || typeof payload.state !== "string") {
+      throw new GitDeliveryError("github_response_invalid", "GitHub 创建 PR 返回了无效数据");
+    }
+    return {
+      number: payload.number as number,
+      url: payload.html_url,
+      title: input.title,
+      baseBranch: input.base,
+      headBranch: input.head,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  async mergePullRequest(input: GitMergePullRequestInput, signal?: AbortSignal): Promise<GitMergeResult> {
+    if (!Number.isSafeInteger(input.number) || input.number < 1) {
+      throw new GitDeliveryError("github_response_invalid", "Pull Request 编号无效");
+    }
+    const payload = await this.request(
+      "PUT",
+      `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}/pulls/${input.number}/merge`,
+      { merge_method: input.method ?? "squash" },
+      signal,
+    );
+    if (!isRecord(payload) || payload.merged !== true || typeof payload.sha !== "string" || !isCommitSha(payload.sha)) {
+      throw new GitDeliveryError("github_response_invalid", "GitHub 合并 PR 返回了未合并或无效数据");
+    }
+    return {
+      number: input.number,
+      commitSha: payload.sha,
+      mergedAt: new Date().toISOString(),
+    };
+  }
+
+  private async request(method: string, path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    if (!this.token) throw new GitDeliveryError("github_credentials_missing", "需要配置 SAKURA_GITHUB_TOKEN、GITHUB_TOKEN 或 GH_TOKEN 才能操作 GitHub PR");
+    let response: Response;
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(signal?.reason);
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
+    const timeout = setTimeout(() => controller.abort(new Error("GitHub request timed out")), GITHUB_TIMEOUT_MS);
+    try {
+      response = await this.fetchImpl(new URL(path, this.baseUrl), {
+        method,
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": "application/json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      throw new GitDeliveryError("github_request_failed", "GitHub 请求失败", [errorMessage(error)]);
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abortFromCaller);
+    }
+    const text = await response.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new GitDeliveryError("github_response_invalid", "GitHub 返回了无效 JSON");
+    }
+    if (!response.ok) {
+      const message = isRecord(payload) && typeof payload.message === "string" ? payload.message.slice(0, 300) : `HTTP ${response.status}`;
+      throw new GitDeliveryError("github_request_failed", `GitHub 请求失败：${message}`);
+    }
+    return payload;
+  }
+}
+
 export interface GitWorkspaceService {
   prepare(developmentBranch: string, signal?: AbortSignal): Promise<GitPreparationResult>;
   verify(snapshot: GitPreparationSnapshot, signal?: AbortSignal): Promise<void>;
+}
+
+export interface GitDeliveryService extends GitWorkspaceService {
+  status(snapshot?: GitPreparationSnapshot, signal?: AbortSignal): Promise<GitStatusResult>;
+  previewCommit(snapshot: GitPreparationSnapshot, signal?: AbortSignal): Promise<GitCommitPreview>;
+  commit(snapshot: GitPreparationSnapshot, message: string, signal?: AbortSignal): Promise<GitCommitResult>;
+  push(snapshot: GitPreparationSnapshot, signal?: AbortSignal): Promise<GitPushResult>;
+  createPullRequest(snapshot: GitPreparationSnapshot, title: string, body: string, signal?: AbortSignal): Promise<GitPullRequestResult>;
+  mergePullRequest(snapshot: GitPreparationSnapshot, number: number, signal?: AbortSignal): Promise<GitMergeResult>;
+  rollback(snapshot: GitPreparationSnapshot, commitSha: string, signal?: AbortSignal): Promise<GitRollbackResult>;
 }
 
 interface GitOutput {
@@ -69,8 +277,11 @@ interface GitRunOptions {
   allowExitCodes?: number[] | undefined;
 }
 
-export class GitService implements GitWorkspaceService {
-  constructor(private readonly workspace: string) {}
+export class GitService implements GitDeliveryService {
+  constructor(
+    private readonly workspace: string,
+    private readonly options: { githubClient?: GitHubApiClient } = {},
+  ) {}
 
   async prepare(developmentBranch: string, signal?: AbortSignal): Promise<GitPreparationResult> {
     const repositoryRoot = await this.repositoryRoot();
@@ -179,6 +390,153 @@ export class GitService implements GitWorkspaceService {
     }
   }
 
+  async status(snapshot?: GitPreparationSnapshot, signal?: AbortSignal): Promise<GitStatusResult> {
+    const repositoryRoot = await this.repositoryRoot();
+    const currentBranch = await this.currentBranch(repositoryRoot, signal);
+    const remoteName = snapshot?.remoteName ?? await this.selectRemote(repositoryRoot, currentBranch, signal);
+    const remoteUrl = await this.remoteUrl(repositoryRoot, remoteName, signal);
+    const changedFiles = await this.changedFiles(repositoryRoot, signal);
+    const headCommit = await this.revParse(repositoryRoot, "HEAD", signal);
+    const upstream = (await this.runGit(repositoryRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { signal, allowExitCodes: [1, 128] })).stdout.trim();
+    let ahead = 0;
+    let behind = 0;
+    if (upstream) {
+      const counts = (await this.runGit(repositoryRoot, ["rev-list", "--left-right", "--count", `HEAD...${upstream}`], { signal })).stdout.trim().split(/\s+/u).map(Number);
+      ahead = counts[0] ?? 0;
+      behind = counts[1] ?? 0;
+    }
+    return {
+      repositoryRoot,
+      currentBranch,
+      remoteName,
+      remoteUrl,
+      ...(snapshot?.defaultBranch ? { defaultBranch: snapshot.defaultBranch } : {}),
+      changedFiles,
+      clean: changedFiles.length === 0,
+      headCommit,
+      ahead,
+      behind,
+    };
+  }
+
+  async previewCommit(snapshot: GitPreparationSnapshot, signal?: AbortSignal): Promise<GitCommitPreview> {
+    const repositoryRoot = await this.assertDeliveryBranch(snapshot, signal);
+    const changedFiles = await this.changedFiles(repositoryRoot, signal);
+    if (changedFiles.length === 0) throw new GitDeliveryError("no_changes", "当前开发分支没有可提交的修改");
+    const diffStat = (await this.runGit(repositoryRoot, ["diff", "--stat", "HEAD", "--"], { signal })).stdout.trim();
+    return { repositoryRoot, branch: snapshot.developmentBranch, changedFiles, diffStat };
+  }
+
+  async commit(snapshot: GitPreparationSnapshot, message: string, signal?: AbortSignal): Promise<GitCommitResult> {
+    const normalizedMessage = message.trim();
+    if (!normalizedMessage || normalizedMessage.length > 200 || normalizedMessage.includes("\n")) {
+      throw new GitDeliveryError("invalid_message", "Commit 说明不能为空、不能换行且不能超过 200 个字符");
+    }
+    const repositoryRoot = await this.assertDeliveryBranch(snapshot, signal);
+    const beforeFiles = await this.changedFiles(repositoryRoot, signal);
+    if (beforeFiles.length === 0) throw new GitDeliveryError("no_changes", "当前开发分支没有可提交的修改");
+    try {
+      await this.runGit(repositoryRoot, ["add", "-A"], { signal });
+      const stagedEmpty = await this.runGit(repositoryRoot, ["diff", "--cached", "--quiet"], { signal, allowExitCodes: [1] });
+      if (stagedEmpty.exitCode === 0) throw new GitDeliveryError("no_changes", "暂存区没有可提交的修改");
+      const changedFiles = await this.stagedFiles(repositoryRoot, signal);
+      await this.runGit(repositoryRoot, ["commit", "-m", normalizedMessage], { signal });
+      const commitSha = await this.revParse(repositoryRoot, "HEAD", signal);
+      return {
+        commitSha,
+        branch: snapshot.developmentBranch,
+        message: normalizedMessage,
+        changedFiles,
+        committedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      if (error instanceof GitDeliveryError) throw error;
+      throw new GitDeliveryError("commit_failed", "Git commit 失败", [errorMessage(error)]);
+    }
+  }
+
+  async push(snapshot: GitPreparationSnapshot, signal?: AbortSignal): Promise<GitPushResult> {
+    const repositoryRoot = await this.assertDeliveryBranch(snapshot, signal);
+    if ((await this.changedFiles(repositoryRoot, signal)).length > 0) {
+      throw new GitDeliveryError("push_failed", "推送前工作区必须保持干净，请先处理未提交修改");
+    }
+    try {
+      await this.runGit(repositoryRoot, ["push", "-u", snapshot.remoteName, snapshot.developmentBranch], { signal });
+    } catch (error) {
+      throw new GitDeliveryError("push_failed", `无法推送开发分支 ${snapshot.developmentBranch}`, [errorMessage(error)]);
+    }
+    return {
+      branch: snapshot.developmentBranch,
+      remoteName: snapshot.remoteName,
+      remoteUrl: await this.remoteUrl(repositoryRoot, snapshot.remoteName, signal),
+      commitSha: await this.revParse(repositoryRoot, "HEAD", signal),
+      pushedAt: new Date().toISOString(),
+    };
+  }
+
+  async createPullRequest(snapshot: GitPreparationSnapshot, title: string, body: string, signal?: AbortSignal): Promise<GitPullRequestResult> {
+    const repositoryRoot = await this.assertDeliveryBranch(snapshot, signal);
+    const remoteUrl = await this.remoteUrl(repositoryRoot, snapshot.remoteName, signal);
+    const repository = parseGitHubRemote(remoteUrl);
+    if (!repository) throw new GitDeliveryError("unsupported_remote", "当前远端不是可自动创建 PR 的 GitHub 仓库");
+    const client = this.options.githubClient ?? new GitHubApiClient();
+    return client.createPullRequest({
+      owner: repository.owner,
+      repository: repository.repository,
+      head: snapshot.developmentBranch,
+      base: snapshot.defaultBranch,
+      title: normalizePrText(title, "PR 标题"),
+      body: normalizePrText(body, "PR 描述", 20_000),
+    }, signal);
+  }
+
+  async mergePullRequest(snapshot: GitPreparationSnapshot, number: number, signal?: AbortSignal): Promise<GitMergeResult> {
+    const repositoryRoot = await this.assertDeliveryBranch(snapshot, signal);
+    const remoteUrl = await this.remoteUrl(repositoryRoot, snapshot.remoteName, signal);
+    const repository = parseGitHubRemote(remoteUrl);
+    if (!repository) throw new GitDeliveryError("unsupported_remote", "当前远端不是可自动合并 PR 的 GitHub 仓库");
+    const client = this.options.githubClient ?? new GitHubApiClient();
+    return client.mergePullRequest({ owner: repository.owner, repository: repository.repository, number, method: "squash" }, signal);
+  }
+
+  async rollback(snapshot: GitPreparationSnapshot, commitSha: string, signal?: AbortSignal): Promise<GitRollbackResult> {
+    if (!isCommitSha(commitSha)) throw new GitDeliveryError("rollback_failed", "只能回滚完整的 commit SHA");
+    const repositoryRoot = await this.assertDeliveryBranch(snapshot, signal);
+    try {
+      await this.runGit(repositoryRoot, ["cat-file", "-e", `${commitSha}^{commit}`], { signal });
+      await this.runGit(repositoryRoot, ["revert", "--no-edit", commitSha], { signal });
+      return {
+        revertedCommitSha: commitSha,
+        rollbackCommitSha: await this.revParse(repositoryRoot, "HEAD", signal),
+        branch: snapshot.developmentBranch,
+        createdAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      throw new GitDeliveryError("rollback_failed", "Git 回滚失败，可能需要人工处理冲突", [errorMessage(error)]);
+    }
+  }
+
+  private async assertDeliveryBranch(snapshot: GitPreparationSnapshot, signal?: AbortSignal): Promise<string> {
+    try {
+      await this.verify(snapshot, signal);
+    } catch (error) {
+      throw new GitDeliveryError("protected_branch", "当前 Git 状态未通过开发分支校验，已阻止交付操作", [errorMessage(error)]);
+    }
+    if (snapshot.developmentBranch === snapshot.defaultBranch || !snapshot.developmentBranch.startsWith("sakura/")) {
+      throw new GitDeliveryError("protected_branch", "Git 交付只允许在 sakura/ 开发分支执行");
+    }
+    return resolve(snapshot.repositoryRoot);
+  }
+
+  private async changedFiles(repositoryRoot: string, signal?: AbortSignal): Promise<string[]> {
+    const output = (await this.runGit(repositoryRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { signal })).stdout;
+    return output.split("\0").filter(Boolean).map((entry) => entry.slice(3).trim()).filter(Boolean).sort();
+  }
+
+  private async stagedFiles(repositoryRoot: string, signal?: AbortSignal): Promise<string[]> {
+    return (await this.runGit(repositoryRoot, ["diff", "--cached", "--name-only", "-z"], { signal })).stdout.split("\0").filter(Boolean).sort();
+  }
+
   private async repositoryRoot(): Promise<string> {
     try {
       const result = await this.runGit(resolve(this.workspace), ["rev-parse", "--show-toplevel"]);
@@ -275,6 +633,32 @@ function assertSafeGitRef(value: string): void {
   if (!isSafeGitRef(value)) {
     throw new GitPreparationError("branch_create_failed", `开发分支名称不是安全的 Git ref：${value}`);
   }
+}
+
+function isCommitSha(value: string): boolean {
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(value);
+}
+
+function parseGitHubRemote(value: string): { owner: string; repository: string } | undefined {
+  const normalized = value.trim();
+  const ssh = normalized.match(/^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?$/iu);
+  const https = normalized.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?$/iu);
+  const match = ssh ?? https;
+  if (!match) return undefined;
+  const owner = match[1]?.trim();
+  const repository = match[2]?.trim();
+  return owner && repository ? { owner, repository } : undefined;
+}
+
+function normalizePrText(value: string, label: string, maxLength = 300): string {
+  const normalized = value.replace(/[\u0000-\u001F\u007F-\u009F]/gu, " ").trim();
+  if (!normalized) throw new GitDeliveryError("github_response_invalid", `${label}不能为空`);
+  if (normalized.length > maxLength) throw new GitDeliveryError("github_response_invalid", `${label}不能超过 ${maxLength} 个字符`);
+  return normalized;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function errorMessage(error: unknown): string {

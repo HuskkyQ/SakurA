@@ -46,9 +46,10 @@ export function registerReviewTools(pi: ExtensionAPI, workspace: string, coordin
     description: "Run only the project's existing check, test, and build scripts with fixed time and output limits.",
     parameters: emptyParameters,
     async execute(_toolCallId, _params, signal) {
+      const snapshot = await collectReviewSnapshot(workspace, signal ? { signal } : {});
       const result = await runProjectChecks(workspace, {
         ...(signal ? { signal } : {}),
-        changedFiles: coordinator.snapshot.changedFiles,
+        changedFiles: snapshot.changedFiles.length > 0 ? snapshot.changedFiles : coordinator.snapshot.changedFiles,
       });
       await coordinator.recordCheckResult(result);
       return {
@@ -88,6 +89,10 @@ function formatReviewSnapshot(snapshot: Awaited<ReturnType<typeof collectReviewS
     `Changed files: ${snapshot.changedFiles.join(", ") || "(none)"}`,
     `Diff truncated: ${snapshot.truncated}`,
     `Warnings: ${snapshot.warnings.join("; ") || "(none)"}`,
+    `Static heuristic hints: ${snapshot.heuristicFindings.length}`,
+    ...(snapshot.heuristicFindings.length > 0
+      ? ["Heuristic hints (candidates only; verify against context):", ...snapshot.heuristicFindings.map((finding) => `- [${finding.severity}/${finding.confidence}] ${finding.ruleId} ${finding.file}:${finding.line} ${finding.title}；${finding.reason} 建议：${finding.suggestion}`)]
+      : []),
     "Diff:",
     snapshot.diff || "(no tracked or untracked changes)",
     "",
@@ -99,6 +104,10 @@ function formatCheckResult(result: Awaited<ReturnType<typeof runProjectChecks>>)
   const lines = [
     "Automated check result",
     `Status: ${result.status}`,
+    `Impact: ${result.impact?.status ?? "not_available"} / risk=${result.impact?.risk ?? "high"} / confidence=${result.impact?.confidence ?? "low"}`,
+    `Affected files: ${result.impact?.affectedFiles.join(", ") || "(none)"}`,
+    `Affected tests: ${result.impact?.affectedTests.join(", ") || "(none)"}`,
+    `Full check required: ${result.impact?.fullCheckRequired ?? true}`,
     `Package manager: ${result.packageManager ?? "(none)"}`,
     `Selected checks: ${result.selectedChecks.join(", ") || "(none)"}`,
     `Skipped checks: ${result.skippedChecks.join(", ") || "(none)"}`,

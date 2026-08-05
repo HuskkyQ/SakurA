@@ -8,7 +8,14 @@ import test from "node:test";
 import { decideToolCall } from "../src/workflow/policy.js";
 import { TaskCoordinator } from "../src/workflow/coordinator.js";
 import type { CheckRunResult } from "../src/review/service.js";
-import type { GitPreparationResult } from "../src/git/service.js";
+import type {
+  GitCommitResult,
+  GitMergeResult,
+  GitPreparationResult,
+  GitPullRequestResult,
+  GitPushResult,
+  GitRollbackResult,
+} from "../src/git/service.js";
 import { TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
 import type { RequirementDraft, ReviewReport, TaskPlan, TaskState } from "../src/workflow/types.js";
 
@@ -103,6 +110,143 @@ async function allowCoordinatorMutations(coordinator: TaskCoordinator): Promise<
   await coordinator.beginGitPreparation();
   await coordinator.completeGitPreparation(preparedGitResult(coordinator.snapshot.workspace));
 }
+
+const cleanReview: ReviewReport = {
+  version: 1,
+  requirementRevision: 1,
+  status: "clean",
+  summary: "Review clean.",
+  changedFiles: ["src/a.ts"],
+  findings: [],
+  updatedAt: "2026-08-02T00:00:00.000Z",
+};
+
+const passedChecks: CheckRunResult = {
+  status: "passed",
+  impact: {
+    version: 1,
+    status: "ready",
+    changedFiles: ["src/a.ts"],
+    affectedFiles: ["src/b.ts"],
+    affectedTests: ["test/a.test.ts"],
+    dependencyEdges: [{ from: "src/b.ts", to: "src/a.ts" }],
+    risk: "medium",
+    confidence: "high",
+    fullCheckRequired: false,
+    warnings: [],
+    updatedAt: "2026-08-02T00:00:00.000Z",
+  },
+  selectedChecks: ["check", "test"],
+  skippedChecks: [],
+  checks: [],
+  diagnostics: [],
+  warnings: [],
+};
+
+const committedGitResult: GitCommitResult = {
+  commitSha: "a".repeat(40),
+  branch: "sakura/feat/test-task",
+  message: "feat: complete task",
+  changedFiles: ["src/a.ts"],
+  committedAt: "2026-08-02T00:00:00.000Z",
+};
+
+const pushedGitResult: GitPushResult = {
+  branch: "sakura/feat/test-task",
+  remoteName: "origin",
+  remoteUrl: "https://example.test/sakura.git",
+  commitSha: "a".repeat(40),
+  pushedAt: "2026-08-02T00:01:00.000Z",
+};
+
+const pullRequestGitResult: GitPullRequestResult = {
+  number: 17,
+  url: "https://github.com/HuskkyQ/SakurA/pull/17",
+  title: "feat: complete task",
+  baseBranch: "main",
+  headBranch: "sakura/feat/test-task",
+  createdAt: "2026-08-02T00:02:00.000Z",
+};
+
+const mergedGitResult: GitMergeResult = {
+  number: 17,
+  commitSha: "b".repeat(40),
+  mergedAt: "2026-08-02T00:03:00.000Z",
+};
+
+const rollbackGitResult: GitRollbackResult = {
+  revertedCommitSha: "a".repeat(40),
+  rollbackCommitSha: "c".repeat(40),
+  branch: "sakura/task/rollback-17",
+  createdAt: "2026-08-02T00:04:00.000Z",
+};
+
+test("persists the Git delivery lifecycle and blocks commit until the plan, Review, and checks are complete", async () => {
+  const { root, coordinator } = await createCoordinator();
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
+
+    await assert.rejects(coordinator.recordGitCommit(committedGitResult), /plan|Review|checks/i);
+    await coordinator.updatePlan({ id: "implement", status: "in_progress" });
+    await coordinator.updatePlan({ id: "implement", status: "completed" });
+    await coordinator.submitReview(cleanReview);
+    await coordinator.recordCheckResult(passedChecks);
+    assert.deepEqual(coordinator.snapshot.quality?.impact?.affectedTests, ["test/a.test.ts"]);
+    await coordinator.approveGitDelivery("commit");
+    await coordinator.beginGitDelivery("commit");
+    assert.equal(coordinator.snapshot.git?.delivery?.inFlight?.operation, "commit");
+    await coordinator.recordGitCommit(committedGitResult);
+    assert.equal(coordinator.snapshot.git?.delivery?.status, "committed");
+
+    await coordinator.approveGitDelivery("push");
+    await coordinator.beginGitDelivery("push");
+    await coordinator.recordGitPush(pushedGitResult);
+    assert.equal(coordinator.snapshot.git?.delivery?.status, "pushed");
+    await coordinator.approveGitDelivery("create_pr");
+    await coordinator.beginGitDelivery("create_pr");
+    await coordinator.recordGitPullRequest(pullRequestGitResult);
+    assert.equal(coordinator.snapshot.git?.delivery?.pullRequest?.number, 17);
+    await coordinator.approveGitDelivery("merge");
+    await coordinator.beginGitDelivery("merge");
+    await coordinator.recordGitMerge(mergedGitResult);
+    assert.equal(coordinator.snapshot.git?.delivery?.status, "merged");
+    await coordinator.approveGitDelivery("rollback");
+    await coordinator.beginGitDelivery("rollback");
+    await coordinator.recordGitRollback(rollbackGitResult);
+    assert.equal(coordinator.snapshot.git?.delivery?.status, "rolled_back");
+
+    const restored = await TaskCoordinator.load(coordinator.snapshot.workspace, new TaskStore(join(root, "tasks")));
+    assert.deepEqual(restored.snapshot.quality?.impact?.affectedFiles, ["src/b.ts"]);
+    assert.equal(restored.snapshot.git?.delivery?.rollbackCommitSha, "c".repeat(40));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps Git delivery fail-closed after an external operation fails", async () => {
+  const { root, coordinator } = await createCoordinator();
+  try {
+    await coordinator.submitRequirements(completeDraft);
+    await coordinator.confirm("确认全部");
+    await coordinator.submitPlan(completePlan);
+    await allowCoordinatorMutations(coordinator);
+    await coordinator.updatePlan({ id: "implement", status: "in_progress" });
+    await coordinator.updatePlan({ id: "implement", status: "completed" });
+    await coordinator.submitReview(cleanReview);
+    await coordinator.recordCheckResult(passedChecks);
+    await coordinator.approveGitDelivery("commit");
+    await coordinator.beginGitDelivery("commit");
+    await coordinator.failGitDelivery("remote rejected the commit");
+    assert.equal(coordinator.snapshot.git?.delivery?.status, "blocked");
+    assert.match(coordinator.snapshot.git?.delivery?.blockedReason ?? "", /remote rejected/u);
+    await assert.rejects(coordinator.beginFileMutation("src/a.ts"), /Git.*delivery|prepared/i);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("requires prepared Git state before code mutation but allows plan progress", async () => {
   const { root, coordinator } = await createCoordinator();

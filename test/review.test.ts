@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile as execFileCallback } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { collectReviewSnapshot, runProjectChecks } from "../src/review/service.js";
+import { analyzeChangeImpact, collectReviewSnapshot, runProjectChecks } from "../src/review/service.js";
 
 const execFile = promisify(execFileCallback);
 
@@ -67,6 +67,27 @@ test("collectReviewSnapshot omits oversized untracked files and marks a truncate
   }
 });
 
+test("collectReviewSnapshot reports bounded heuristic findings for risky added lines", async () => {
+  const workspace = await makeGitWorkspace();
+  try {
+    await writeFile(join(workspace, "src.ts"), [
+      'const apiKey = "sk-this-is-a-test-secret";',
+      "const result: any = eval(input);",
+      "console.log(result);",
+    ].join("\n"), "utf8");
+
+    const snapshot = await collectReviewSnapshot(workspace);
+    assert.deepEqual(snapshot.heuristicFindings.map(({ ruleId, severity, file, line }) => ({ ruleId, severity, file, line })), [
+      { ruleId: "secret-literal", severity: "high", file: "src.ts", line: 1 },
+      { ruleId: "eval", severity: "high", file: "src.ts", line: 2 },
+      { ruleId: "explicit-any", severity: "medium", file: "src.ts", line: 2 },
+      { ruleId: "console-log", severity: "low", file: "src.ts", line: 3 },
+    ]);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("runProjectChecks runs only supported package scripts and reports failures", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "sakura-checks-"));
   try {
@@ -120,6 +141,8 @@ test("runProjectChecks reports not_configured when no supported script exists", 
 test("runProjectChecks selects a matching scoped regression test for changed files", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "sakura-checks-selection-"));
   try {
+    await mkdir(join(workspace, "src/auth"), { recursive: true });
+    await writeFile(join(workspace, "src/auth/token.ts"), "export const token = 'ok';\n", "utf8");
     await writeFile(
       join(workspace, "package.json"),
       JSON.stringify({
@@ -169,6 +192,103 @@ test("runProjectChecks classifies a TypeScript failure and extracts its location
     assert.equal(diagnostic?.line, 7);
     assert.match(diagnostic?.likelyCause ?? "", /类型|TypeScript/u);
     assert.ok(result.diagnostics.some((entry) => entry.category === "type_error"));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("analyzeChangeImpact tracks TypeScript dependents and affected tests", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-impact-"));
+  try {
+    await mkdir(join(workspace, "src/core"), { recursive: true });
+    await mkdir(join(workspace, "test"), { recursive: true });
+    await writeFile(join(workspace, "src/core/token.ts"), "export const token = 'ok';\n", "utf8");
+    await writeFile(join(workspace, "src/app.ts"), "import { token } from './core/token.js';\nexport const app = token;\n", "utf8");
+    await writeFile(join(workspace, "src/page.ts"), "import { app } from './app.js';\nexport const page = app;\n", "utf8");
+    await writeFile(join(workspace, "test/app.test.ts"), "import { app } from '../src/app.js';\nvoid app;\n", "utf8");
+    await writeFile(join(workspace, "test/page.spec.ts"), "import { page } from '../src/page.js';\nvoid page;\n", "utf8");
+
+    const result = await analyzeChangeImpact(workspace, { changedFiles: ["src/core/token.ts"] });
+
+    assert.equal(result.status, "ready");
+    assert.deepEqual(result.affectedFiles, ["src/app.ts", "src/page.ts"]);
+    assert.deepEqual(result.affectedTests, ["test/app.test.ts", "test/page.spec.ts"]);
+    assert.equal(result.risk, "medium");
+    assert.equal(result.confidence, "high");
+    assert.equal(result.fullCheckRequired, false);
+    assert.ok(result.dependencyEdges.some((edge) => edge.from === "src/app.ts" && edge.to === "src/core/token.ts"));
+    assert.ok(result.dependencyEdges.some((edge) => edge.from === "src/page.ts" && edge.to === "src/app.ts"));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("analyzeChangeImpact requires full checks for configuration changes", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-impact-config-"));
+  try {
+    await writeFile(join(workspace, "package.json"), "{\"name\":\"impact-fixture\"}\n", "utf8");
+
+    const result = await analyzeChangeImpact(workspace, { changedFiles: ["package.json"] });
+
+    assert.equal(result.status, "ready");
+    assert.equal(result.risk, "high");
+    assert.equal(result.confidence, "high");
+    assert.equal(result.fullCheckRequired, true);
+    assert.match(result.warnings.join(" "), /配置|完整/u);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("runProjectChecks selects tests affected through the dependency graph", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-checks-impact-"));
+  try {
+    await mkdir(join(workspace, "src/core"), { recursive: true });
+    await writeFile(join(workspace, "src/core/token.ts"), "export const token = 'ok';\n", "utf8");
+    await writeFile(join(workspace, "src/app.ts"), "import { token } from './core/token.js';\nexport const app = token;\n", "utf8");
+    await writeFile(join(workspace, "package.json"), JSON.stringify({
+      name: "impact-check-fixture",
+      scripts: {
+        check: "node -e \"console.log('check')\"",
+        test: "node -e \"console.log('full test')\"",
+        "test:app": "node -e \"console.log('app test')\"",
+        "test:billing": "node -e \"console.log('billing test')\"",
+        build: "node -e \"console.log('build')\"",
+      },
+    }), "utf8");
+
+    const result = await runProjectChecks(workspace, { changedFiles: ["src/core/token.ts"] });
+
+    assert.equal(result.status, "passed");
+    assert.deepEqual(result.selectedChecks, ["check", "test:app", "build"]);
+    assert.deepEqual(result.skippedChecks, ["test", "test:billing"]);
+    assert.equal(result.impact?.fullCheckRequired, false);
+    assert.deepEqual(result.impact?.affectedFiles, ["src/app.ts"]);
+    assert.deepEqual(result.impact?.affectedTests, []);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("runProjectChecks falls back to the full test script when impact requires it", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "sakura-checks-impact-config-"));
+  try {
+    await writeFile(join(workspace, "package.json"), JSON.stringify({
+      name: "impact-config-check-fixture",
+      scripts: {
+        check: "node -e \"console.log('check')\"",
+        test: "node -e \"console.log('full test')\"",
+        "test:app": "node -e \"console.log('app test')\"",
+        build: "node -e \"console.log('build')\"",
+      },
+    }), "utf8");
+
+    const result = await runProjectChecks(workspace, { changedFiles: ["package.json"] });
+
+    assert.equal(result.status, "passed");
+    assert.deepEqual(result.selectedChecks, ["check", "test", "build"]);
+    assert.deepEqual(result.skippedChecks, ["test:app"]);
+    assert.equal(result.impact?.fullCheckRequired, true);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

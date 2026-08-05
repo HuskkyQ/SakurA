@@ -12,12 +12,17 @@ import {
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionServices, SessionStats } from "@earendil-works/pi-coding-agent";
+import type { Api, Model } from "@earendil-works/pi-ai";
 
-import { createSakuraExtension } from "../workflow/extension.js";
+import { createSakuraExtension, type SakuraModelController } from "../workflow/extension.js";
 import { TaskCoordinator } from "../workflow/coordinator.js";
+import { createSakuraModelRoutingController, loadSakuraRoutingConfig } from "./model-routing.js";
+import { inspectSakuraProviderConfig, migrateSakuraProviderConfig } from "./provider-config.js";
+import { indexSakuraSessionHistory, readSakuraSessionHistory } from "../session/history.js";
 import { SAKURA_SYSTEM_PROMPT } from "./system-prompt.js";
 import { resolveSakuraAgentDir } from "./config.js";
+import type { SakuraUsageController } from "./usage.js";
 
 const ACTIVE_TOOLS = [
   "read",
@@ -28,19 +33,43 @@ const ACTIVE_TOOLS = [
   "edit",
   "write",
   "inspect_project",
+  "inspect_symbols",
+  "knowledge_index",
+  "knowledge_search",
+  "knowledge_status",
+  "memory_search",
+  "memory_status",
+  "memory_save",
+  "memory_delete",
+  "user_memory_search",
+  "user_memory_status",
+  "user_memory_save",
+  "user_memory_delete",
+  "session_search",
+  "session_read",
   "submit_requirements",
+  "suggest_plan",
   "submit_plan",
   "update_plan",
+  "trace_requirements",
+  "task_readiness",
   "web_search",
   "fetch_url",
   "prepare_git_workspace",
+  "git_status",
+  "git_commit_preview",
+  "git_commit",
+  "git_push",
+  "git_create_pr",
+  "git_merge_pr",
+  "git_rollback",
   "review_changes",
   "run_checks",
   "submit_review",
 ];
 
 const SAKURA_EXTENSION_PATH = "<inline:sakura-workflow>";
-const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "inspect_project", "prepare_git_workspace", "review_changes", "run_checks", "submit_plan", "submit_requirements", "submit_review", "update_plan", "web_search"]);
+const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "git_commit", "git_commit_preview", "git_create_pr", "git_merge_pr", "git_push", "git_rollback", "git_status", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "memory_save", "memory_delete", "user_memory_search", "user_memory_status", "user_memory_save", "user_memory_delete", "session_search", "session_read", "prepare_git_workspace", "review_changes", "run_checks", "suggest_plan", "submit_plan", "submit_requirements", "submit_review", "task_readiness", "trace_requirements", "update_plan", "web_search"]);
 const SAKURA_THEMES_PATH = fileURLToPath(new URL("../../themes", import.meta.url));
 
 export async function createSakuraRuntime(
@@ -66,16 +95,51 @@ export async function createSakuraRuntime(
     }
 
     const settingsManager = SettingsManager.create(workspacePath, agentDir, { projectTrusted: false });
+    const modelRouting = createSakuraModelRoutingController(agentDir, await loadSakuraRoutingConfig(agentDir));
+    let currentSession: { setModel(model: Model<Api>): Promise<void>; getSessionStats(): SessionStats } | undefined;
+    const flushSettings = async () => {
+      await settingsManager.flush();
+      const errors = settingsManager.drainErrors();
+      if (errors.length > 0) {
+        throw new Error(errors.map(({ error }) => error.message).join("; "));
+      }
+    };
+    const modelController: SakuraModelController = {
+      setModel: async (model) => {
+        if (!currentSession) throw new Error("Sakura 模型运行时尚未准备完成");
+        await currentSession.setModel(model);
+        await flushSettings();
+      },
+    };
+    const usageController: SakuraUsageController = {
+      getSessionStats: () => {
+        if (!currentSession) throw new Error("Sakura 会话运行时尚未准备完成");
+        return currentSession.getSessionStats();
+      },
+    };
     const extension: InlineExtension = {
       name: "sakura-workflow",
       factory: createSakuraExtension(workspacePath, coordinator, {
-        persistThemeSettings: async () => {
-          await settingsManager.flush();
-          const errors = settingsManager.drainErrors();
-          if (errors.length > 0) {
-            throw new Error(errors.map(({ error }) => error.message).join("; "));
-          }
+        persistThemeSettings: flushSettings,
+        persistModelSettings: flushSettings,
+        modelController,
+        modelRouting,
+        providerConfig: {
+          inspect: () => inspectSakuraProviderConfig(agentDir),
+          migrate: (sourceAgentDir) => migrateSakuraProviderConfig(agentDir, sourceAgentDir),
         },
+        sessionHistory: {
+          search: (query, maxResults) => indexSakuraSessionHistory(workspacePath, sessionManager.getSessionDir(), {
+            ...(query === undefined ? {} : { query }),
+            ...(maxResults === undefined ? {} : { maxResults }),
+          }),
+          read: (sessionId, maxMessages) => readSakuraSessionHistory(workspacePath, sessionManager.getSessionDir(), sessionId, {
+            ...(maxMessages === undefined ? {} : { maxMessages }),
+          }),
+        },
+        sessionHistoryDirectory: sessionManager.getSessionDir(),
+        usageController,
+        knowledgeStoreDir: agentDir,
       }),
     };
     const services = await createAgentSessionServices({
@@ -106,13 +170,15 @@ export async function createSakuraRuntime(
       },
     });
     assertSakuraWorkflowExtension(services);
+    const sessionResult = await createAgentSessionFromServices({
+      services,
+      sessionManager,
+      ...(sessionStartEvent ? { sessionStartEvent } : {}),
+      tools: ACTIVE_TOOLS,
+    });
+    currentSession = sessionResult.session;
     return {
-      ...(await createAgentSessionFromServices({
-        services,
-        sessionManager,
-        ...(sessionStartEvent ? { sessionStartEvent } : {}),
-        tools: ACTIVE_TOOLS,
-      })),
+      ...sessionResult,
       services,
       diagnostics: services.diagnostics,
     };

@@ -76,7 +76,7 @@ try {
 async function copyCleanSource() {
   const { stdout } = await run(
     "git",
-    ["ls-files", "--cached", "-z"],
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
     repositoryRoot,
   );
   const files = stdout.split("\0").filter(Boolean);

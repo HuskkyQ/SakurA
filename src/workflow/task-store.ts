@@ -6,7 +6,14 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { assertValidTaskPlan, isTaskPlan, sanitizeTaskPlan } from "./plan.js";
 import type {
+  ChangeImpactReport,
   CheckDiagnostic,
+  DependencyEdge,
+  GitApprovalOperation,
+  GitApprovalState,
+  GitDeliveryState,
+  GitDeliveryInFlight,
+  GitPullRequestState,
   GitPreparationState,
   InFlightMutation,
   QualityCheckReport,
@@ -347,10 +354,11 @@ function assertValidQualityState(value: unknown, _requirements: RequirementDraft
   if (!isRecord(value)) {
     throw new Error("Invalid quality state: must be an object");
   }
-  assertOnlyKeys(value, ["requirementRevision", "review", "checks", "approval", "updatedAt"], "quality", issues);
+  assertOnlyKeys(value, ["requirementRevision", "review", "checks", "impact", "approval", "updatedAt"], "quality", issues);
   if (value.requirementRevision !== requirementRevision) issues.push("quality.requirementRevision is stale");
   if (!isReviewReport(value.review, requirementRevision)) issues.push("quality.review is invalid");
   if (!isQualityCheckReport(value.checks)) issues.push("quality.checks is invalid");
+  if (value.impact !== undefined && !isChangeImpactReport(value.impact)) issues.push("quality.impact is invalid");
   if (value.approval !== "not_required" && value.approval !== "required" && value.approval !== "approved") {
     issues.push("quality.approval is invalid");
   }
@@ -371,8 +379,64 @@ function sanitizeQualityState(state: QualityState): QualityState {
     requirementRevision: state.requirementRevision,
     review: sanitizeReviewReport(state.review),
     checks: sanitizeQualityCheckReport(state.checks),
+    ...(state.impact === undefined ? {} : { impact: sanitizeChangeImpactReport(state.impact) }),
     approval: state.approval,
     updatedAt: sanitizeText(state.updatedAt),
+  };
+}
+
+function assertValidChangeImpactReport(value: unknown): asserts value is ChangeImpactReport {
+  const issues: string[] = [];
+  if (!isRecord(value)) {
+    throw new Error("Invalid change impact report: must be an object");
+  }
+  assertOnlyKeys(value, ["version", "status", "changedFiles", "affectedFiles", "affectedTests", "dependencyEdges", "risk", "confidence", "fullCheckRequired", "warnings", "updatedAt"], "quality.impact", issues);
+  if (value.version !== 1) issues.push("quality.impact.version is invalid");
+  if (value.status !== "ready" && value.status !== "not_available" && value.status !== "incomplete") issues.push("quality.impact.status is invalid");
+  for (const [name, files] of [["changedFiles", value.changedFiles], ["affectedFiles", value.affectedFiles], ["affectedTests", value.affectedTests]] as const) {
+    if (!isStringArray(files) || files.some((file) => !isSafeRelativePath(file))) issues.push(`quality.impact.${name} is invalid`);
+  }
+  if (!Array.isArray(value.dependencyEdges) || !value.dependencyEdges.every(isDependencyEdge)) issues.push("quality.impact.dependencyEdges is invalid");
+  if (value.risk !== "high" && value.risk !== "medium" && value.risk !== "low") issues.push("quality.impact.risk is invalid");
+  if (value.confidence !== "high" && value.confidence !== "medium" && value.confidence !== "low") issues.push("quality.impact.confidence is invalid");
+  if (typeof value.fullCheckRequired !== "boolean") issues.push("quality.impact.fullCheckRequired is invalid");
+  if (!isStringArray(value.warnings) || value.warnings.some((warning) => warning !== sanitizeText(warning))) issues.push("quality.impact.warnings is invalid");
+  assertNonEmptyString(value.updatedAt, "quality.impact.updatedAt", issues);
+  if (issues.length > 0) throw new Error(`Invalid change impact report: ${issues.join("; ")}`);
+}
+
+function isChangeImpactReport(value: unknown): value is ChangeImpactReport {
+  try {
+    assertValidChangeImpactReport(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDependencyEdge(value: unknown): value is DependencyEdge {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["from", "to"])
+    && typeof value.from === "string"
+    && isSafeRelativePath(value.from)
+    && typeof value.to === "string"
+    && isSafeRelativePath(value.to);
+}
+
+export function sanitizeChangeImpactReport(report: ChangeImpactReport): ChangeImpactReport {
+  assertValidChangeImpactReport(report);
+  return {
+    version: 1,
+    status: report.status,
+    changedFiles: report.changedFiles.map(sanitizeText),
+    affectedFiles: report.affectedFiles.map(sanitizeText),
+    affectedTests: report.affectedTests.map(sanitizeText),
+    dependencyEdges: report.dependencyEdges.map((edge) => ({ from: sanitizeText(edge.from), to: sanitizeText(edge.to) })),
+    risk: report.risk,
+    confidence: report.confidence,
+    fullCheckRequired: report.fullCheckRequired,
+    warnings: report.warnings.map(sanitizeText),
+    updatedAt: sanitizeText(report.updatedAt),
   };
 }
 
@@ -390,7 +454,7 @@ function assertValidGitPreparationState(value: unknown, requirementRevision: num
   if (!isRecord(value)) {
     throw new Error("Invalid Git preparation state: must be an object");
   }
-  assertOnlyKeys(value, ["requirementRevision", "status", "repositoryRoot", "remoteName", "defaultBranch", "developmentBranch", "syncedCommit", "preparedAt", "blockedReason"], "git", issues);
+  assertOnlyKeys(value, ["requirementRevision", "status", "repositoryRoot", "remoteName", "defaultBranch", "developmentBranch", "syncedCommit", "preparedAt", "blockedReason", "delivery"], "git", issues);
   if (value.requirementRevision !== requirementRevision || !isNonNegativeInteger(value.requirementRevision)) {
     issues.push("git.requirementRevision is stale or invalid");
   }
@@ -409,6 +473,13 @@ function assertValidGitPreparationState(value: unknown, requirementRevision: num
     if (typeof value.syncedCommit !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(value.syncedCommit)) issues.push("git.syncedCommit is invalid");
     if (typeof value.preparedAt !== "string" || value.preparedAt.trim().length === 0) issues.push("git.preparedAt is invalid");
     if (value.blockedReason !== undefined) issues.push("prepared Git state cannot contain blockedReason");
+    if (value.delivery !== undefined) {
+      try {
+        assertValidGitDeliveryState(value.delivery, requirementRevision);
+      } catch (error) {
+        issues.push(error instanceof Error ? error.message : "git.delivery is invalid");
+      }
+    }
   } else {
     for (const field of preparedFields) {
       if (value[field] !== undefined) issues.push(`git.${field} is only allowed for prepared state`);
@@ -419,6 +490,7 @@ function assertValidGitPreparationState(value: unknown, requirementRevision: num
     if (value.status === "not_prepared" && value.blockedReason !== undefined) {
       issues.push("not_prepared Git state cannot contain blockedReason");
     }
+    if (value.delivery !== undefined) issues.push("git.delivery is only allowed for prepared state");
   }
   if (typeof value.blockedReason === "string" && value.blockedReason !== sanitizeText(value.blockedReason)) {
     issues.push("git.blockedReason contains unsafe text");
@@ -438,6 +510,7 @@ function sanitizeGitPreparationState(state: GitPreparationState): GitPreparation
       developmentBranch: sanitizeText(state.developmentBranch!),
       syncedCommit: state.syncedCommit!,
       preparedAt: sanitizeText(state.preparedAt!),
+      ...(state.delivery === undefined ? {} : { delivery: sanitizeGitDeliveryState(state.delivery) }),
     };
   }
   return {
@@ -445,6 +518,130 @@ function sanitizeGitPreparationState(state: GitPreparationState): GitPreparation
     status: state.status,
     ...(state.blockedReason === undefined ? {} : { blockedReason: sanitizeText(state.blockedReason) }),
   };
+}
+
+function assertValidGitDeliveryState(value: unknown, requirementRevision: number): asserts value is GitDeliveryState {
+  const issues: string[] = [];
+  if (!isRecord(value)) throw new Error("Invalid Git delivery state: must be an object");
+  assertOnlyKeys(value, ["status", "commitSha", "commitMessage", "changedFiles", "committedAt", "pushedAt", "pullRequest", "mergedAt", "rollbackTargetCommitSha", "rollbackCommitSha", "rollbackBranch", "blockedReason", "approval", "inFlight"], "git.delivery", issues);
+  if (value.status !== "ready" && value.status !== "committed" && value.status !== "pushed" && value.status !== "pr_open" && value.status !== "merged" && value.status !== "rolled_back" && value.status !== "blocked") {
+    issues.push("git.delivery.status is invalid");
+  }
+  for (const field of ["commitSha", "rollbackTargetCommitSha", "rollbackCommitSha"] as const) {
+    if (value[field] !== undefined && (typeof value[field] !== "string" || !isCommitSha(value[field]))) {
+      issues.push(`git.delivery.${field} is invalid`);
+    }
+  }
+  if (value.commitMessage !== undefined && (typeof value.commitMessage !== "string" || value.commitMessage.trim().length === 0)) issues.push("git.delivery.commitMessage is invalid");
+  if (value.changedFiles !== undefined && (!isStringArray(value.changedFiles) || value.changedFiles.some((file) => !isSafeRelativePath(file)))) issues.push("git.delivery.changedFiles is invalid");
+  for (const field of ["committedAt", "pushedAt", "mergedAt"] as const) {
+    if (value[field] !== undefined && (typeof value[field] !== "string" || value[field].trim().length === 0)) issues.push(`git.delivery.${field} is invalid`);
+  }
+  if (value.pullRequest !== undefined) {
+    try {
+      assertValidGitPullRequestState(value.pullRequest);
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : "git.delivery.pullRequest is invalid");
+    }
+  }
+  if (value.rollbackBranch !== undefined && (typeof value.rollbackBranch !== "string" || !isSafeGitRef(value.rollbackBranch))) issues.push("git.delivery.rollbackBranch is invalid");
+  if (value.blockedReason !== undefined && (typeof value.blockedReason !== "string" || value.blockedReason.trim().length === 0 || value.blockedReason !== sanitizeText(value.blockedReason))) issues.push("git.delivery.blockedReason is invalid");
+  if (value.approval !== undefined) {
+    try {
+      assertValidGitApprovalState(value.approval, requirementRevision);
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : "git.delivery.approval is invalid");
+    }
+  }
+  if (value.inFlight !== undefined) {
+    try {
+      assertValidGitDeliveryInFlight(value.inFlight);
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : "git.delivery.inFlight is invalid");
+    }
+  }
+  if (value.status === "blocked" && value.blockedReason === undefined) issues.push("blocked Git delivery state requires blockedReason");
+  if (issues.length > 0) throw new Error(`Invalid Git delivery state: ${issues.join("; ")}`);
+}
+
+function assertValidGitPullRequestState(value: unknown): asserts value is GitPullRequestState {
+  if (!isRecord(value)
+    || !hasOnlyKeys(value, ["number", "url", "title", "baseBranch", "headBranch", "status", "createdAt", "mergedAt"])
+    || !Number.isSafeInteger(value.number)
+    || (value.number as number) < 1
+    || typeof value.url !== "string"
+    || typeof value.title !== "string"
+    || typeof value.baseBranch !== "string"
+    || !isSafeGitRef(value.baseBranch)
+    || typeof value.headBranch !== "string"
+    || !isSafeGitRef(value.headBranch)
+    || (value.status !== "open" && value.status !== "merged")
+    || typeof value.createdAt !== "string"
+    || (value.mergedAt !== undefined && typeof value.mergedAt !== "string")) {
+    throw new Error("git.delivery.pullRequest is invalid");
+  }
+}
+
+function assertValidGitApprovalState(value: unknown, requirementRevision: number): asserts value is GitApprovalState {
+  if (!isRecord(value)
+    || !hasOnlyKeys(value, ["operation", "requirementRevision", "approvedAt"])
+    || !isGitApprovalOperation(value.operation)
+    || value.requirementRevision !== requirementRevision
+    || typeof value.approvedAt !== "string"
+    || value.approvedAt.trim().length === 0) {
+    throw new Error("git.delivery.approval is invalid");
+  }
+}
+
+function assertValidGitDeliveryInFlight(value: unknown): asserts value is GitDeliveryInFlight {
+  if (!isRecord(value)
+    || !hasOnlyKeys(value, ["operation", "startedAt"])
+    || !isGitApprovalOperation(value.operation)
+    || typeof value.startedAt !== "string"
+    || value.startedAt.trim().length === 0) {
+    throw new Error("git.delivery.inFlight is invalid");
+  }
+}
+
+function sanitizeGitDeliveryState(state: GitDeliveryState): GitDeliveryState {
+  assertValidGitDeliveryState(state, state.approval?.requirementRevision ?? 0);
+  return {
+    status: state.status,
+    ...(state.commitSha === undefined ? {} : { commitSha: state.commitSha }),
+    ...(state.commitMessage === undefined ? {} : { commitMessage: sanitizeText(state.commitMessage) }),
+    ...(state.changedFiles === undefined ? {} : { changedFiles: state.changedFiles.map(sanitizeText) }),
+    ...(state.committedAt === undefined ? {} : { committedAt: sanitizeText(state.committedAt) }),
+    ...(state.pushedAt === undefined ? {} : { pushedAt: sanitizeText(state.pushedAt) }),
+    ...(state.pullRequest === undefined ? {} : { pullRequest: sanitizeGitPullRequestState(state.pullRequest) }),
+    ...(state.mergedAt === undefined ? {} : { mergedAt: sanitizeText(state.mergedAt) }),
+    ...(state.rollbackTargetCommitSha === undefined ? {} : { rollbackTargetCommitSha: state.rollbackTargetCommitSha }),
+    ...(state.rollbackCommitSha === undefined ? {} : { rollbackCommitSha: state.rollbackCommitSha }),
+    ...(state.rollbackBranch === undefined ? {} : { rollbackBranch: sanitizeText(state.rollbackBranch) }),
+    ...(state.blockedReason === undefined ? {} : { blockedReason: sanitizeText(state.blockedReason) }),
+    ...(state.approval === undefined ? {} : { approval: { ...state.approval, approvedAt: sanitizeText(state.approval.approvedAt) } }),
+    ...(state.inFlight === undefined ? {} : { inFlight: { ...state.inFlight, startedAt: sanitizeText(state.inFlight.startedAt) } }),
+  };
+}
+
+function sanitizeGitPullRequestState(state: GitPullRequestState): GitPullRequestState {
+  return {
+    number: state.number,
+    url: sanitizeText(state.url),
+    title: sanitizeText(state.title),
+    baseBranch: sanitizeText(state.baseBranch),
+    headBranch: sanitizeText(state.headBranch),
+    status: state.status,
+    createdAt: sanitizeText(state.createdAt),
+    ...(state.mergedAt === undefined ? {} : { mergedAt: sanitizeText(state.mergedAt) }),
+  };
+}
+
+function isGitApprovalOperation(value: unknown): value is GitApprovalOperation {
+  return value === "commit" || value === "push" || value === "create_pr" || value === "merge" || value === "rollback";
+}
+
+function isCommitSha(value: string): boolean {
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(value);
 }
 
 function isGitPreparationState(value: unknown, requirementRevision: number): value is GitPreparationState {

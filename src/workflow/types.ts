@@ -33,6 +33,15 @@ export interface RequirementDraft {
 }
 
 export type TaskPlanStatus = "pending" | "in_progress" | "completed" | "blocked";
+export type TaskPlanItemKind = "inspect" | "implement" | "test" | "review";
+
+export interface TaskPlanMilestone {
+  id: string;
+  title: string;
+  requirementIds: string[];
+  taskIds: string[];
+  status: TaskPlanStatus;
+}
 
 export interface TaskPlanItem {
   id: string;
@@ -40,6 +49,10 @@ export interface TaskPlanItem {
   requirementIds: string[];
   dependsOn: string[];
   status: TaskPlanStatus;
+  milestoneId?: string;
+  kind?: TaskPlanItemKind;
+  scope?: string[];
+  acceptanceCriteria?: string[];
   note?: string;
 }
 
@@ -47,6 +60,7 @@ export interface TaskPlan {
   version: 1;
   requirementRevision: number;
   items: TaskPlanItem[];
+  milestones?: TaskPlanMilestone[];
   updatedAt: string;
 }
 
@@ -60,7 +74,51 @@ export type ReviewStatus = "not_run" | "clean" | "findings" | "incomplete";
 export type ReviewApprovalStatus = "not_required" | "required" | "approved";
 export type QualityCheckStatus = "not_run" | "passed" | "failed" | "not_configured" | "incomplete";
 export type FailureCategory = "type_error" | "test_failure" | "lint" | "runtime" | "timeout" | "command" | "unknown";
+export type ChangeImpactStatus = "ready" | "not_available" | "incomplete";
+export type ChangeImpactConfidence = "high" | "medium" | "low";
+export type ChangeImpactRisk = "high" | "medium" | "low";
 export type GitPreparationStatus = "not_prepared" | "prepared" | "blocked";
+export type GitDeliveryStatus = "ready" | "committed" | "pushed" | "pr_open" | "merged" | "rolled_back" | "blocked";
+export type GitApprovalOperation = "commit" | "push" | "create_pr" | "merge" | "rollback";
+
+export interface GitApprovalState {
+  operation: GitApprovalOperation;
+  requirementRevision: number;
+  approvedAt: string;
+}
+
+export interface GitDeliveryInFlight {
+  operation: GitApprovalOperation;
+  startedAt: string;
+}
+
+export interface GitPullRequestState {
+  number: number;
+  url: string;
+  title: string;
+  baseBranch: string;
+  headBranch: string;
+  status: "open" | "merged";
+  createdAt: string;
+  mergedAt?: string;
+}
+
+export interface GitDeliveryState {
+  status: GitDeliveryStatus;
+  commitSha?: string;
+  commitMessage?: string;
+  changedFiles?: string[];
+  committedAt?: string;
+  pushedAt?: string;
+  pullRequest?: GitPullRequestState;
+  mergedAt?: string;
+  rollbackTargetCommitSha?: string;
+  rollbackCommitSha?: string;
+  rollbackBranch?: string;
+  blockedReason?: string;
+  approval?: GitApprovalState;
+  inFlight?: GitDeliveryInFlight;
+}
 
 export interface GitPreparationState {
   requirementRevision: number;
@@ -72,6 +130,7 @@ export interface GitPreparationState {
   syncedCommit?: string;
   preparedAt?: string;
   blockedReason?: string;
+  delivery?: GitDeliveryState;
 }
 
 export interface ReviewFinding {
@@ -107,6 +166,25 @@ export interface CheckDiagnostic {
   column?: number;
 }
 
+export interface DependencyEdge {
+  from: string;
+  to: string;
+}
+
+export interface ChangeImpactReport {
+  version: 1;
+  status: ChangeImpactStatus;
+  changedFiles: string[];
+  affectedFiles: string[];
+  affectedTests: string[];
+  dependencyEdges: DependencyEdge[];
+  risk: ChangeImpactRisk;
+  confidence: ChangeImpactConfidence;
+  fullCheckRequired: boolean;
+  warnings: string[];
+  updatedAt: string;
+}
+
 export interface QualityCheckReport {
   status: QualityCheckStatus;
   selectedChecks: string[];
@@ -119,6 +197,7 @@ export interface QualityState {
   requirementRevision: number;
   review: ReviewReport;
   checks: QualityCheckReport;
+  impact?: ChangeImpactReport;
   approval: ReviewApprovalStatus;
   updatedAt: string;
 }
