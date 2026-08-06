@@ -33,6 +33,7 @@ try {
   const packageFiles = packResult[0].files.map(({ path }) => path);
   assert.ok(packageFiles.includes("bin/sakura.js"));
   assert.ok(packageFiles.includes("dist/main.js"));
+  assert.ok(packageFiles.includes(".env.example"));
   assert.equal(packageFiles.filter((path) => /^themes\/[^/]+\.json$/u.test(path)).length, 20);
 
   const archivePath = join(packRoot, packResult[0].filename);
@@ -46,7 +47,7 @@ try {
     archivePath,
   ], consumerRoot);
 
-  const installedPackage = join(consumerRoot, "node_modules", "sakura-coding-agent");
+  const installedPackage = join(consumerRoot, "node_modules", "@huskky", "sakurai");
   await access(join(installedPackage, "dist", "main.js"));
   const themes = (await readdir(join(installedPackage, "themes"))).filter((name) => name.endsWith(".json"));
   assert.equal(themes.length, 20);

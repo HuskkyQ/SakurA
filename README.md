@@ -36,14 +36,17 @@ pnpm build
 node bin/sakura.js
 ```
 
-### 在任意目录使用 `sakura` 或 `skr`
+### 从 npm 安装并在任意目录使用 `sakura` 或 `skr`
 
-项目当前是本地私有包，不会自动出现在系统 PATH。要让任意终端都能找到命令，需要从 Sakura 项目目录执行一次全局安装：
+发布后可直接从 npm 全局安装：
 
 ```bash
-cd /path/to/sakura
-npm install -g .
+npm install -g @huskky/sakurai
+```
 
+如果你是在本地源码目录验证，也可以执行 `npm install -g .`。安装完成后，两个命令都会出现在系统 PATH 中：
+
+```bash
 sakura --version
 skr --version
 ```
@@ -88,6 +91,23 @@ Sakura 默认使用自己的目录：
 export SAKURA_AGENT_DIR="$HOME/.config/sakura-agent"
 sakura
 ```
+
+### 环境变量文件
+
+仓库提供 `.env.example` 作为环境变量模板，真实 `.env` 会被 Git 忽略。需要使用环境变量时，在 Sakura 项目目录执行：
+
+```bash
+cp .env.example .env
+# 编辑 .env，填写搜索 Key 或 GitHub Token 等可选配置
+set -a
+source .env
+set +a
+# 然后进入需要分析的项目目录再启动 Sakura
+cd /path/to/your/project
+sakura
+```
+
+`.env` 只管理运行时环境变量；Provider、模型、认证和通过 CLI 首次联网配置的凭据仍由 Sakura 独立目录中的 `models.json`、`auth.json`、`network.json` 等文件管理。
 
 也可以在会话中检查或显式迁移 Provider 配置：
 
@@ -186,6 +206,10 @@ sakura
 ```text
 搜索 Node.js 22.19.0 的官方变更，并只引用官方来源。
 ```
+
+如果没有预先配置搜索 Key，Sakura 会在首次触发 `web_search` 时暂停当前任务，显示 Brave 官方申请入口和 API Key 控制台，并在 CLI 中询问是否输入 Key。输入后会保存到 Sakura 私有配置目录的 `network.json`（默认 `~/.sakura/agent/network.json`），不会写入项目文件或普通聊天消息；保存成功后会自动重试当前搜索。非交互模式仍需通过环境变量提供 Key。
+
+官方入口：[Brave Search API](https://brave.com/search/api/)，[API Keys 控制台](https://api-dashboard.search.brave.com/app/keys)。
 
 网络工具是只读的。Sakura 会限制请求大小、响应时间和可访问地址，拒绝本地地址、内网地址、凭据嵌入 URL 和非公开文件读取。
 
@@ -298,6 +322,7 @@ Git 工具包括：`prepare_git_workspace`、`git_status`、`git_commit_preview`
 │   ├── auth.json                 # Sakura 独立认证配置
 │   ├── models.json               # Provider 与模型目录
 │   ├── settings.json             # 主题、当前模型等设置
+│   ├── network.json              # Sakura 联网工具凭据（私有）
 │   ├── routing.json              # 自动路由策略
 │   ├── knowledge.json            # 可选 Embedding 配置
 │   ├── skills/                   # Sakura 专属 Skills

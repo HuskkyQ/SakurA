@@ -1,6 +1,11 @@
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
+import { join, resolve } from "node:path";
 
 const BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
+export const BRAVE_SEARCH_API_URL = "https://brave.com/search/api/";
+export const BRAVE_SEARCH_API_KEYS_URL = "https://api-dashboard.search.brave.com/app/keys";
+const BRAVE_SEARCH_SECRETS_FILE = "network.json";
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024;
 const DEFAULT_MAX_RETRIES = 2;
@@ -34,6 +39,38 @@ export interface FetchedUrlResult {
   truncated: boolean;
 }
 
+export function braveSearchSetupMessage(): string {
+  return [
+    "Sakura 联网搜索需要配置 Brave Search API Key。",
+    `获取说明：${BRAVE_SEARCH_API_URL}`,
+    `登录并创建 Key：${BRAVE_SEARCH_API_KEYS_URL}`,
+    "也可以通过环境变量 SAKURA_BRAVE_SEARCH_API_KEY 配置。",
+    "配置后可以重试当前搜索。",
+  ].join("\n");
+}
+
+export async function loadBraveSearchApiKey(agentDir: string): Promise<string | undefined> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(resolve(agentDir), BRAVE_SEARCH_SECRETS_FILE), "utf8"));
+    if (!isRecord(parsed) || typeof parsed.braveSearchApiKey !== "string") return undefined;
+    const apiKey = parsed.braveSearchApiKey.trim();
+    return apiKey || undefined;
+  } catch (error) {
+    if (isErrnoException(error) && error.code === "ENOENT") return undefined;
+    return undefined;
+  }
+}
+
+export async function saveBraveSearchApiKey(agentDir: string, apiKey: string): Promise<void> {
+  const normalized = apiKey.trim();
+  if (!normalized) throw new Error("Brave Search API Key cannot be empty");
+  const directory = resolve(agentDir);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, BRAVE_SEARCH_SECRETS_FILE);
+  await writeFile(path, `${JSON.stringify({ version: 1, braveSearchApiKey: normalized }, null, 2)}\n`, { mode: 0o600 });
+  await chmod(path, 0o600).catch(() => undefined);
+}
+
 export async function searchBrave(
   query: string,
   options: WebRequestOptions & { apiKey: string; maxResults?: number },
@@ -44,7 +81,7 @@ export async function searchBrave(
     throw new Error(`Search query cannot exceed ${MAX_QUERY_LENGTH} characters`);
   }
   if (!options.apiKey.trim()) {
-    throw new Error("SAKURA_BRAVE_SEARCH_API_KEY is required for web_search");
+    throw new Error(`SAKURA_BRAVE_SEARCH_API_KEY is required for web_search\n${braveSearchSetupMessage()}`);
   }
   const maxResults = options.maxResults ?? 5;
   if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20) {
@@ -236,4 +273,8 @@ function cleanText(value: unknown, maxLength: number): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
 }

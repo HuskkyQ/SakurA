@@ -77,6 +77,7 @@ interface SakuraExtensionOptions {
   sessionHistory?: SakuraSessionHistoryController;
   sessionHistoryDirectory?: string;
   knowledgeStoreDir?: string;
+  networkAgentDir?: string;
   loopLimits?: LoopGuardOptions;
   gitService?: GitWorkspaceService;
 }
@@ -120,7 +121,7 @@ export function createSakuraExtension(
     registerPlanTools(pi, coordinator);
     registerTraceabilityTool(pi, coordinator);
     registerTaskReadinessTool(pi, coordinator);
-    registerWebTools(pi);
+    registerWebTools(pi, options.networkAgentDir === undefined ? {} : { agentDir: options.networkAgentDir });
     registerReviewTools(pi, workspacePath, coordinator);
     registerGitTools(pi, coordinator, gitService);
 

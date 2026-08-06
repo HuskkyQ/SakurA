@@ -1,7 +1,17 @@
 {
-  "name": "sakura-coding-agent",
+  "name": "@huskky/sakurai",
   "version": "0.1.0",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HuskkyQ/SakurA.git"
+  },
+  "homepage": "https://github.com/HuskkyQ/SakurA#readme",
+  "bugs": {
+    "url": "https://github.com/HuskkyQ/SakurA/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "packageManager": "pnpm@11.8.0",
   "bin": {
@@ -11,7 +21,8 @@
   "files": [
     "bin",
     "dist",
-    "themes"
+    "themes",
+    ".env.example"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

@@ -141,6 +141,7 @@ export async function createSakuraRuntime(
         sessionHistoryDirectory: sessionManager.getSessionDir(),
         usageController,
         knowledgeStoreDir: agentDir,
+        networkAgentDir: agentDir,
       }),
     };
     const services = await createAgentSessionServices({
