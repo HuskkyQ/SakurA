@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import { TaskCoordinator } from "./coordinator.js";
-import { getTaskPlanReadiness, renderTaskPlanReadiness } from "./plan.js";
+import { getTaskPlanReadiness, renderTaskPlanReadiness } from "./plan/index.js";
 
 const emptyParameters = Type.Object({}, { additionalProperties: false });
 

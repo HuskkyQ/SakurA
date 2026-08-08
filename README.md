@@ -128,6 +128,23 @@ Sakura 同时加载：
 
 同名 Skill 以 Sakura 专属目录中的版本为准。首次启动会将 Pi 的 Skills 复制到 Sakura 专属目录；符号链接不会被复制。项目自身的扩展、Prompt、主题和上下文文件不会被隐式加载，以避免不可信仓库改变 Sakura 的工作流。
 
+## 代码结构
+
+```text
+src/main.ts       CLI 入口，只负责参数、工作区和启动
+src/pi/           Pi SDK 适配层：工具、命令和 Agent Loop 生命周期
+src/runtime/      Sakura 配置、Provider、模型路由和 Session Runtime
+src/workflow/     需求、任务计划、状态持久化和安全策略
+src/review/       Diff、语义影响分析、回归检查和 Review
+src/git/          受控 Git 准备、提交、推送、PR 和回滚
+src/network/      Tavily 搜索和公开 URL 抓取
+src/knowledge/    本地 RAG 索引、Embedding 和重排
+src/memory/       项目记忆和用户记忆
+src/session/      当前工作区会话查询
+```
+
+详细启动链路、依赖方向和配置/状态边界见 [`docs/architecture/sakura-architecture.md`](docs/architecture/sakura-architecture.md)。
+
 ## 基本使用方式
 
 直接用自然语言描述任务即可。例如：

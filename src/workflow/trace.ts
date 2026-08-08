@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { TaskState, InFlightMutation } from "./types.js";
-import { sanitizeText } from "./task-store.js";
+import { sanitizeText } from "./state/index.js";
 
 export type TraceRunStatus = "running" | "paused" | "failed" | "completed" | "cancelled";
 

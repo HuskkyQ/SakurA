@@ -1,0 +1,66 @@
+import type { Api, Model } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+import type { GitWorkspaceService } from "../git/service.js";
+import type { SakuraModelRoutingController } from "../runtime/model-routing.js";
+import type { SakuraProviderConfigController } from "../runtime/provider-config.js";
+import type { SakuraUsageController } from "../runtime/usage.js";
+import type { SakuraSessionHistoryController } from "../session/history.js";
+import type { TaskCoordinator } from "../workflow/coordinator.js";
+import type { LoopGuard, LoopGuardOptions } from "../workflow/loop-guard.js";
+import type { TraceCheckpointPhase, TraceRun, TraceStore } from "../workflow/trace.js";
+
+export interface SakuraModelController {
+  setModel(model: Model<Api>): Promise<void>;
+}
+
+/**
+ * Explicit dependencies required by the Pi adapter. Sakura workflow modules
+ * do not need to know about ExtensionContext or InteractiveMode.
+ */
+export interface SakuraPiExtensionOptions {
+  persistThemeSettings(): Promise<void>;
+  persistModelSettings?: () => Promise<void>;
+  modelController?: SakuraModelController;
+  modelRouting?: SakuraModelRoutingController;
+  usageController?: SakuraUsageController;
+  providerConfig?: SakuraProviderConfigController;
+  sessionHistory?: SakuraSessionHistoryController;
+  sessionHistoryDirectory?: string;
+  knowledgeStoreDir?: string;
+  networkAgentDir?: string;
+  loopLimits?: LoopGuardOptions;
+  gitService?: GitWorkspaceService;
+  traceStore?: TraceStore;
+}
+
+export type SakuraExtensionOptions = SakuraPiExtensionOptions;
+
+export type SakuraMutation = { kind: "file"; path: string } | { kind: "bash" };
+
+export interface SakuraPiExtensionState {
+  loopTimer: ReturnType<typeof setTimeout> | undefined;
+  activeTrace: TraceRun | undefined;
+  traceOutcome: "completed" | "failed" | "paused";
+  traceOutcomeReason: string | undefined;
+  attemptedFallbacks: Set<string>;
+  routedPrompt: string | undefined;
+  retryingWithFallback: boolean;
+  coSubmittedMutationCallIds: Set<string>;
+  inFlightMutations: Map<string, SakuraMutation>;
+}
+
+export interface SakuraPiExtensionContext {
+  readonly workspacePath: string;
+  readonly workspaceRealPath: Promise<string | undefined>;
+  readonly coordinator: TaskCoordinator;
+  readonly options: SakuraPiExtensionOptions;
+  readonly gitService: GitWorkspaceService;
+  readonly loopGuard: LoopGuard;
+  readonly loopLimits: LoopGuardOptions;
+  readonly state: SakuraPiExtensionState;
+  readonly pi: ExtensionAPI;
+  recordTrace(operation: (run: TraceRun) => Promise<void>): Promise<void>;
+  checkpointTrace(phase: TraceCheckpointPhase, reason?: string): Promise<void>;
+  stopLoopGuard(): void;
+}

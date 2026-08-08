@@ -2,7 +2,7 @@
 
 > 用途：作为 Sakura 后续设计、开发、测试和验收的长期参考清单。
 >
-> 更新时间：2026-08-05
+> 更新时间：2026-08-08
 
 ## 1. 使用方式
 
@@ -53,6 +53,24 @@ Sakura 以以下组合构成完整 Coding Agent：
   + 安全、权限与人工确认
   + 交互、可观测性与评测
 ```
+
+### 2.1 当前代码架构
+
+Sakura 的入口和 Pi 适配边界如下：
+
+```text
+src/main.ts → src/runtime/create-runtime.ts → src/pi/extension.ts
+                                      ↓
+                 workflow + review + git + network + knowledge + memory
+```
+
+- `src/pi/` 只负责把 Pi Extension、命令、工具和生命周期事件接到 Sakura 能力模块。
+- `src/runtime/` 负责 Sakura 自己的配置目录、Provider/模型、会话和系统提示。
+- `src/workflow/` 负责需求确认、任务计划、状态持久化、Trace 和修改门禁，不依赖终端 UI。
+- `src/workflow/state/` 和 `src/workflow/plan/` 是状态与计划的细分模块，旧入口保留兼容 re-export。
+- `src/review/`、`src/git/`、`src/network/`、`src/knowledge/`、`src/memory/` 和 `src/session/` 是相对独立的领域能力。
+
+完整目录、依赖方向和持久化边界见 [`docs/architecture/sakura-architecture.md`](architecture/sakura-architecture.md)。
 
 ## 3. 能力总清单
 

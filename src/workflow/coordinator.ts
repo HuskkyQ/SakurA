@@ -16,8 +16,8 @@ import {
   sanitizeText,
   TaskStateConflictError,
   TaskStore,
-} from "./task-store.js";
-import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan.js";
+} from "./state/index.js";
+import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan/index.js";
 import { collectReviewSnapshot } from "../review/service.js";
 import type { CheckRunResult } from "../review/service.js";
 import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewEvidence, ReviewReport, ReviewRequirementCoverage, ReviewTestGap, TaskPlan, TaskState } from "./types.js";

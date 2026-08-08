@@ -16,7 +16,7 @@ import type {
 } from "./service.js";
 import type { GitApprovalOperation } from "../workflow/types.js";
 import type { TaskCoordinator } from "../workflow/coordinator.js";
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 
 const emptyParameters = Type.Object({}, { additionalProperties: false });
 const commitParameters = Type.Object({

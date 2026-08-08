@@ -2,7 +2,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { createTaskPlanFromRequirements, renderTaskPlan } from "./plan.js";
+import { createTaskPlanFromRequirements, renderTaskPlan } from "./plan/index.js";
 import { TaskCoordinator } from "./coordinator.js";
 
 const planItemParameters = Type.Object({

@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, realpath, rename, stat, unlink, writeFile } fro
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 
 const MEMORY_VERSION = 1 as const;
 const MAX_ENTRIES = 500;

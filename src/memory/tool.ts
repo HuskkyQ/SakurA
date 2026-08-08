@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import { ProjectMemoryStore, UserMemoryStore } from "./store.js";
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 
 const statusParameters = Type.Object({}, { additionalProperties: false });
 const searchParameters = Type.Object({

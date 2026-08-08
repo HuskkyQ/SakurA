@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { TaskCoordinator } from "../workflow/coordinator.js";
 import type { QualityState, ReviewReport } from "../workflow/types.js";
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 import { collectReviewSnapshot, runProjectChecks } from "./service.js";
 
 const emptyParameters = Type.Object({}, { additionalProperties: false });

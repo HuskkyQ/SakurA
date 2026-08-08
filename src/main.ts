@@ -8,7 +8,7 @@ import { initializeSakuraAgentDir, initializeSakuraSkills, resolveSakuraAgentDir
 import { createSakuraRuntime } from "./runtime/create-runtime.js";
 import { VERSION } from "./version.js";
 import { TaskCoordinator } from "./workflow/coordinator.js";
-import { sanitizeText } from "./workflow/task-store.js";
+import { sanitizeText } from "./workflow/state/index.js";
 
 export interface CliIo {
   stdout: { write(chunk: string): void };

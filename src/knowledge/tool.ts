@@ -3,7 +3,7 @@ import { Type } from "typebox";
 
 import type { KnowledgeEmbeddingProvider } from "./embedding.js";
 import { getWorkspaceKnowledgeStatus, indexWorkspaceKnowledge, searchWorkspaceKnowledge } from "./index.js";
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 
 const indexParameters = Type.Object({}, { additionalProperties: false });
 const statusParameters = Type.Object({}, { additionalProperties: false });

@@ -2,7 +2,7 @@ import { lstat, opendir, readFile, realpath } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { extname, relative, resolve, sep } from "node:path";
 
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 
 const DEFAULT_MAX_RESULTS = 20;
 const DEFAULT_MAX_SESSIONS = 100;

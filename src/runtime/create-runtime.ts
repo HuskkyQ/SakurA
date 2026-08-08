@@ -15,9 +15,10 @@ import {
 import type { AgentSessionServices, SessionStats } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
 
-import { createSakuraExtension, type SakuraModelController } from "../workflow/extension.js";
+import { createSakuraExtension } from "../pi/extension.js";
+import type { SakuraModelController } from "../pi/types.js";
 import { TaskCoordinator } from "../workflow/coordinator.js";
-import { sanitizeText } from "../workflow/task-store.js";
+import { sanitizeText } from "../workflow/state/index.js";
 import { createSakuraModelRoutingController, loadSakuraRoutingConfig } from "./model-routing.js";
 import { inspectSakuraProviderConfig, migrateSakuraProviderConfig } from "./provider-config.js";
 import { indexSakuraSessionHistory, readSakuraSessionHistory } from "../session/history.js";
