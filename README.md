@@ -185,6 +185,9 @@ Agent 可以调用以下只读能力：
 | `/sakura-routing` | 查看或配置自动路由、备用模型和 `manual/cost/quality/balanced` 策略。 |
 | `/sakura-config` | 执行 `status`、`validate` 或 `migrate <Pi agent 目录>`。 |
 | `/sakura-status` | 查看需求版本、计划、Review、检查、Git、Provider 和当前模型。 |
+| `/sakura-trace [runId]` | 查看脱敏的结构化执行事件和最近检查点。 |
+| `/sakura-resume [runId]` | 从安全检查点恢复未完成任务；未确认修改不会自动重放。 |
+| `/sakura-cancel [runId]` | 取消活动任务并持久化取消状态。 |
 | `/sakura-usage` | 查看本次会话的 Token、费用、消息、工具调用和上下文占用。 |
 | `/sakura-history` | 搜索当前工作区会话；使用 `/sakura-history read <sessionId>` 回读时间线。 |
 
@@ -194,22 +197,22 @@ Agent 可以调用以下只读能力：
 
 ### 搜索公开网页
 
-`web_search` 使用 Brave Search API，需要设置 Key：
+`web_search` 使用 Tavily Search API，需要设置 Key：
 
 ```bash
-export SAKURA_BRAVE_SEARCH_API_KEY="your-key"
+export SAKURA_TAVILY_API_KEY="your-key"
 sakura
 ```
 
-也兼容 `BRAVE_SEARCH_API_KEY`。`fetch_url` 可以直接读取公开的 `http://` 或 `https://` URL，不需要搜索 Key。例如：
+也兼容 `TAVILY_API_KEY`。`fetch_url` 可以直接读取公开的 `http://` 或 `https://` URL，不需要搜索 Key。例如：
 
 ```text
 搜索 Node.js 22.19.0 的官方变更，并只引用官方来源。
 ```
 
-如果没有预先配置搜索 Key，Sakura 会在首次触发 `web_search` 时暂停当前任务，显示 Brave 官方申请入口和 API Key 控制台，并在 CLI 中询问是否输入 Key。输入后会保存到 Sakura 私有配置目录的 `network.json`（默认 `~/.sakura/agent/network.json`），不会写入项目文件或普通聊天消息；保存成功后会自动重试当前搜索。非交互模式仍需通过环境变量提供 Key。
+如果没有预先配置搜索 Key，Sakura 会在首次触发 `web_search` 时暂停当前任务，显示 Tavily 官方申请入口和 API Key 控制台，并在 CLI 中询问是否输入 Key。输入后会保存到 Sakura 私有配置目录的 `network.json`（默认 `~/.sakura/agent/network.json`），不会写入项目文件或普通聊天消息；保存成功后会自动重试当前搜索。非交互模式仍需通过环境变量提供 Key。
 
-官方入口：[Brave Search API](https://brave.com/search/api/)，[API Keys 控制台](https://api-dashboard.search.brave.com/app/keys)。
+官方入口：[Tavily](https://tavily.com/)，[API Keys 控制台](https://app.tavily.com)。
 
 网络工具是只读的。Sakura 会限制请求大小、响应时间和可访问地址，拒绝本地地址、内网地址、凭据嵌入 URL 和非公开文件读取。
 
@@ -281,7 +284,7 @@ Embedding 只引用 Sakura 自己的 Provider 和认证配置，不在 `knowledg
 - 调试输出。
 - 新增行的文件位置、严重级别、原因、影响和建议。
 
-这些提示需要 Agent 结合上下文复核。`run_checks` 会根据 TypeScript/JavaScript 导入关系和变更路径选择相关测试；配置、入口或未知变更会升级为完整检查。失败会按类型、断言、Lint、超时或环境问题给出诊断。`submit_review` 会持久化报告，未解决问题会触发硬门禁。
+这些提示需要 Agent 结合上下文复核。`run_checks` 还会比较 Git 基线和当前 TypeScript/JavaScript AST，识别导出符号移除、公共函数/方法/类型签名变化和新增导出，并把受影响的调用方文件与测试写入语义证据；高风险语义变化、配置、入口或未知变更会升级为完整检查。动态 `import`、动态 `require` 或语法解析不完整时会标记低置信度并提示人工确认。失败会按类型、断言、Lint、超时或环境问题给出诊断。`submit_review` 会持久化报告，未解决问题会触发硬门禁。
 
 因此，Review 通过不等于“代码一定正确”，而是表示当前变更已完成 Sakura 能执行的检查，并且结果已经展示给用户。
 
@@ -328,6 +331,7 @@ Git 工具包括：`prepare_git_workspace`、`git_status`、`git_commit_preview`
 │   ├── skills/                   # Sakura 专属 Skills
 │   ├── knowledge/                # 项目知识索引和向量
 │   ├── memory/                   # 项目/用户记忆
+│   ├── runs/                     # 脱敏 Trace、任务摘要和检查点
 │   └── sessions/                 # 按工作区隔离的会话
 └── tasks/
     └── <workspace-hash>.json     # 需求、计划、Review、Git 状态
@@ -351,7 +355,7 @@ sakura/
 │   ├── knowledge/                # 本地索引、Embedding 和重排
 │   ├── memory/                   # 项目记忆和用户记忆
 │   ├── session/                  # 会话搜索和时间线回读
-│   └── network/                  # Brave 搜索和公开 URL 抓取
+│   └── network/                  # Tavily 搜索和公开 URL 抓取
 ├── themes/                       # 20 套 Sakura CLI 主题
 ├── test/                         # TypeScript 自动化测试
 ├── docs/                         # 能力路线、设计规格和主题预览
@@ -380,8 +384,9 @@ git diff --check    # 检查空白和冲突标记
 - Pi SDK 驱动的中文交互式 Coding Agent。
 - 需求拆解、用户确认、结构化计划、里程碑和依赖门禁。
 - 项目结构树、符号索引、受控文件修改和 Bash 工具。
-- Diff Review、影响分析、回归测试选择、失败诊断和报告持久化。
+- Diff Review、AST 语义变化识别、影响分析、回归测试选择、失败诊断和报告持久化。
 - 独立 Provider/模型配置、手动切换、自动路由和用量统计。
+- 脱敏结构化 Trace、任务检查点、Trace 查看、任务恢复和取消命令。
 - 只读联网搜索、公开 URL 抓取、项目知识索引、项目记忆、用户记忆和会话历史。
 - 开发分支、pull、commit、push、PR、合并和回滚的确认门禁。
 - 20 套 CLI 主题，以及共享 Skills 和 Sakura 专属 Skills 隔离加载。
@@ -389,10 +394,10 @@ git diff --check    # 检查空白和冲突标记
 仍在路线图中的主要能力：
 
 - 多 Agent / Subagent 实际协作和真正的并行子任务执行。
-- LSP、动态调用链、完整 AST 语义 Review 和更精确的失败归因。
+- LSP、动态调用链、类型系统级 AST 语义 Review 和更精确的失败归因。
 - Provider 交互式编辑、JSONC 完整兼容、费用预算、延迟和成功率指标。
 - 完整会话语义检索、自动记忆抽取、独立向量数据库和远程重排。
-- Git 冲突辅助解决、完整回滚 PR、自动变更日志、结构化 Trace、评测集和服务化部署。
+- Git 冲突辅助解决、完整回滚 PR、自动变更日志、评测集和服务化部署。
 
 详细完成情况和后续验收标准见 [`docs/sakura-agent-capability-outline.md`](docs/sakura-agent-capability-outline.md)，初始设计见 [`docs/superpowers/specs/2026-07-30-sakura-coding-agent-design.md`](docs/superpowers/specs/2026-07-30-sakura-coding-agent-design.md)。
 

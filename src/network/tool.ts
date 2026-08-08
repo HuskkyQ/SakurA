@@ -2,14 +2,14 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 import {
-  braveSearchSetupMessage,
+  tavilySearchSetupMessage,
   fetchUrl,
-  loadBraveSearchApiKey,
-  saveBraveSearchApiKey,
-  searchBrave,
+  loadTavilyApiKey,
+  saveTavilyApiKey,
+  searchTavily,
 } from "./client.js";
 
-type SearchToolDetails = Awaited<ReturnType<typeof searchBrave>> | { error: string };
+type SearchToolDetails = Awaited<ReturnType<typeof searchTavily>> | { error: string };
 type FetchToolDetails = Awaited<ReturnType<typeof fetchUrl>> | { error: string };
 
 const searchParameters = Type.Object({
@@ -24,14 +24,14 @@ const fetchParameters = Type.Object({
 export interface WebToolsOptions {
   agentDir?: string;
   env?: NodeJS.ProcessEnv;
-  search?: typeof searchBrave;
+  search?: typeof searchTavily;
   fetch?: typeof fetchUrl;
 }
 
 export function registerWebTools(pi: ExtensionAPI, options: WebToolsOptions = {}): void {
   let promptAttempted = false;
   let promptPromise: Promise<string | undefined> | undefined;
-  const search = options.search ?? searchBrave;
+  const search = options.search ?? searchTavily;
   const fetch = options.fetch ?? fetchUrl;
 
   pi.registerTool<typeof searchParameters, SearchToolDetails>({
@@ -42,7 +42,7 @@ export function registerWebTools(pi: ExtensionAPI, options: WebToolsOptions = {}
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       try {
-        const apiKey = await resolveBraveSearchApiKey(options, ctx);
+        const apiKey = await resolveTavilyApiKey(options, ctx);
         const result = await search(params.query, {
           apiKey,
           ...(params.maxResults === undefined ? {} : { maxResults: params.maxResults }),
@@ -76,46 +76,46 @@ export function registerWebTools(pi: ExtensionAPI, options: WebToolsOptions = {}
     },
   });
 
-  async function resolveBraveSearchApiKey(
+  async function resolveTavilyApiKey(
     config: WebToolsOptions,
     context: ExtensionContext,
   ): Promise<string> {
     const env = config.env ?? process.env;
-    const environmentKey = env.SAKURA_BRAVE_SEARCH_API_KEY ?? env.BRAVE_SEARCH_API_KEY;
+    const environmentKey = env.SAKURA_TAVILY_API_KEY ?? env.TAVILY_API_KEY;
     if (environmentKey?.trim()) return environmentKey.trim();
 
     if (config.agentDir) {
-      const storedKey = await loadBraveSearchApiKey(config.agentDir);
+      const storedKey = await loadTavilyApiKey(config.agentDir);
       if (storedKey) return storedKey;
     }
 
     if (!promptAttempted) {
       promptAttempted = true;
-      promptPromise = promptForBraveSearchKey(config, context);
+      promptPromise = promptForTavilyApiKey(config, context);
     }
     const promptedKey = promptPromise ? await promptPromise : undefined;
     if (promptedKey) return promptedKey;
-    throw new Error(braveSearchSetupMessage());
+    throw new Error(tavilySearchSetupMessage());
   }
 }
 
-async function promptForBraveSearchKey(
+async function promptForTavilyApiKey(
   options: WebToolsOptions,
   context: ExtensionContext,
 ): Promise<string | undefined> {
   if (!context.hasUI) return undefined;
-  context.ui.notify(braveSearchSetupMessage(), "warning");
-  const value = await context.ui.input("输入 Brave Search API Key", "粘贴 API Key 后按 Enter");
+  context.ui.notify(tavilySearchSetupMessage(), "warning");
+  const value = await context.ui.input("输入 Tavily API Key", "粘贴 API Key 后按 Enter");
   const apiKey = value?.trim();
   if (!apiKey) return undefined;
   if (options.agentDir) {
-    await saveBraveSearchApiKey(options.agentDir, apiKey);
-    context.ui.notify("Brave Search API Key 已保存到 Sakura 私有配置。", "info");
+    await saveTavilyApiKey(options.agentDir, apiKey);
+    context.ui.notify("Tavily API Key 已保存到 Sakura 私有配置。", "info");
   }
   return apiKey;
 }
 
-function formatSearchResult(result: Awaited<ReturnType<typeof searchBrave>>): string {
+function formatSearchResult(result: Awaited<ReturnType<typeof searchTavily>>): string {
   const lines = [`Search query: ${result.query}`, "Sources:"];
   result.results.forEach((entry, index) => {
     lines.push(`[${index + 1}] ${entry.title}`, `URL: ${entry.url}`, `Snippet: ${entry.description}`);

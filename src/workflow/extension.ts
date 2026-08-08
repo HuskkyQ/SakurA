@@ -40,6 +40,13 @@ import { sanitizeText } from "./task-store.js";
 import { SakuraThemeSelector } from "./theme-selector.js";
 import { registerTraceabilityTool } from "./traceability-tool.js";
 import { registerTaskReadinessTool } from "./task-readiness-tool.js";
+import {
+  createTaskCheckpoint,
+  renderTraceEvents,
+  renderTraceSummary,
+  type TraceRun,
+  TraceStore,
+} from "./trace.js";
 import type { GitApprovalOperation } from "./types.js";
 
 const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|FEATURE|NFR)-\d+))+)/u;
@@ -80,6 +87,7 @@ interface SakuraExtensionOptions {
   networkAgentDir?: string;
   loopLimits?: LoopGuardOptions;
   gitService?: GitWorkspaceService;
+  traceStore?: TraceStore;
 }
 
 export interface SakuraModelController {
@@ -100,6 +108,24 @@ export function createSakuraExtension(
     const loopGuard = new LoopGuard(options.loopLimits ?? getLoopGuardOptions());
     const gitService = options.gitService ?? new GitService(workspacePath);
     let loopTimer: ReturnType<typeof setTimeout> | undefined;
+    let activeTrace: TraceRun | undefined;
+    let traceOutcome: "completed" | "failed" | "paused" = "completed";
+    let traceOutcomeReason: string | undefined;
+
+    const recordTrace = async (operation: (run: TraceRun) => Promise<void>): Promise<void> => {
+      if (!activeTrace) return;
+      try {
+        await operation(activeTrace);
+      } catch {
+        // Trace persistence is diagnostic; it must not turn a safe tool denial
+        // or an already completed tool call into a new mutation failure.
+      }
+    };
+
+    const checkpointTrace = async (phase: Parameters<typeof createTaskCheckpoint>[1], reason?: string): Promise<void> => {
+      if (!activeTrace) return;
+      await recordTrace((run) => run.checkpoint(createTaskCheckpoint(coordinator.snapshot, phase, reason)));
+    };
 
     registerProjectTool(pi, workspacePath);
     registerSymbolTool(pi, workspacePath);
@@ -131,6 +157,21 @@ export function createSakuraExtension(
       loopGuard.stop();
     };
 
+    if (options.traceStore) {
+      pi.on("before_agent_start", async (event) => {
+        try {
+          if (!activeTrace || (activeTrace.summary.status !== "running")) {
+            activeTrace = await options.traceStore!.start(workspacePath, event.prompt);
+            traceOutcome = "completed";
+            traceOutcomeReason = undefined;
+          }
+          await checkpointTrace("before_agent_start");
+        } catch {
+          // Keep the Agent Loop available if the optional local trace store is unavailable.
+        }
+      });
+    }
+
     pi.on("agent_start", async (_event, ctx) => {
       stopLoopGuard();
       loopGuard.start();
@@ -139,13 +180,21 @@ export function createSakuraExtension(
         ctx.abort();
       }, (options.loopLimits ?? getLoopGuardOptions()).maxDurationMs);
       loopTimer.unref?.();
+      await recordTrace((run) => run.record("agent_started", {}));
     });
 
-    pi.on("turn_start", async (_event, ctx) => {
+    pi.on("turn_start", async (event, ctx) => {
       const reason = loopGuard.beginTurn();
-      if (!reason) return;
-      ctx.ui.notify(`Sakura 已停止当前 Agent Loop：${sanitizeText(reason)}。`, "warning");
-      ctx.abort();
+      if (reason) {
+        traceOutcome = "paused";
+        traceOutcomeReason = reason;
+        await recordTrace((run) => run.pause(reason));
+        ctx.ui.notify(`Sakura 已停止当前 Agent Loop：${sanitizeText(reason)}。`, "warning");
+        ctx.abort();
+        return;
+      }
+      await recordTrace((run) => run.record("turn_started", { turnIndex: event.turnIndex }));
+      await checkpointTrace("turn");
     });
 
     const attemptedFallbacks = new Set<string>();
@@ -178,11 +227,31 @@ export function createSakuraExtension(
 
     pi.on("agent_end", async (event, ctx) => {
       stopLoopGuard();
-      if (!options.modelRouting || !options.modelController) return;
-
       const failed = [...event.messages].reverse().find((message) =>
         message.role === "assistant" && message.stopReason === "error",
       );
+      const aborted = [...event.messages].reverse().find((message) =>
+        message.role === "assistant" && message.stopReason === "aborted",
+      );
+      if (activeTrace && activeTrace.summary.status !== "cancelled") {
+        if (failed && failed.role === "assistant") {
+          traceOutcome = "failed";
+          traceOutcomeReason = failed.errorMessage ?? "Agent Loop failed";
+        } else if (aborted) {
+          traceOutcome = "paused";
+          traceOutcomeReason = "Agent Loop aborted";
+        } else {
+          traceOutcome = "completed";
+          traceOutcomeReason = undefined;
+        }
+        await recordTrace((run) => run.record("agent_end", {
+          outcome: traceOutcome,
+          ...(traceOutcomeReason === undefined ? {} : { reason: traceOutcomeReason }),
+        }));
+      }
+
+      if (!options.modelRouting || !options.modelController) return;
+
       if (!failed || failed.role !== "assistant" || !isSakuraFallbackEligibleError(failed.errorMessage)) {
         if (!failed) attemptedFallbacks.clear();
         return;
@@ -215,7 +284,19 @@ export function createSakuraExtension(
         ctx.ui.notify(`备用模型切换失败：${sanitizeText(message)}`, "error");
       }
     });
-    pi.on("agent_settled", async () => stopLoopGuard());
+    pi.on("agent_settled", async () => {
+      stopLoopGuard();
+      if (!activeTrace) return;
+      if (activeTrace.summary.status === "cancelled" || activeTrace.summary.status === "paused") return;
+      await checkpointTrace("settled", traceOutcomeReason);
+      if (traceOutcome === "failed") {
+        await recordTrace((run) => run.fail(traceOutcomeReason ?? "Agent Loop failed"));
+      } else if (traceOutcome === "paused") {
+        await recordTrace((run) => run.pause(traceOutcomeReason ?? "Agent Loop paused"));
+      } else {
+        await recordTrace((run) => run.complete());
+      }
+    });
 
     pi.registerCommand("sakura-status", {
       description: "Show the current Sakura workflow status",
@@ -265,9 +346,137 @@ export function createSakuraExtension(
             );
           }
         }
+        if (options.traceStore) {
+          const trace = activeTrace?.summary;
+          lines.push(
+            "",
+            `Trace：${trace?.status ?? "无活动任务"}`,
+            ...(trace === undefined ? [] : [`Trace ID：${trace.runId}`, `Trace 事件：${trace.eventCount}`]),
+          );
+          const resumable = await options.traceStore.listResumable(workspacePath);
+          if (resumable.length > 0) lines.push(`可恢复任务：${resumable.length}`);
+        }
         ctx.ui.notify(lines.join("\n"), "info");
       },
     });
+
+    if (options.traceStore) {
+      pi.registerCommand("sakura-trace", {
+        description: "Show Sakura structured execution traces",
+        handler: async (args, ctx) => {
+          const runId = args.trim();
+          try {
+            if (!runId) {
+              const summaries = await options.traceStore!.list(workspacePath);
+              ctx.ui.notify(
+                summaries.length === 0
+                  ? "Sakura 当前没有保存的执行 Trace。"
+                  : summaries.slice(0, 10).map(renderTraceSummary).join("\n\n"),
+                "info",
+              );
+              return;
+            }
+            const run = await options.traceStore!.load(workspacePath, runId);
+            if (!run) {
+              ctx.ui.notify(`未找到 Sakura Trace：${sanitizeText(runId)}`, "error");
+              return;
+            }
+            const events = await run.events();
+            ctx.ui.notify(`${renderTraceSummary(run.summary)}\n\n执行事件：\n${renderTraceEvents(events)}`, "info");
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            ctx.ui.notify(`Sakura Trace 读取失败：${sanitizeText(message)}`, "error");
+          }
+        },
+      });
+
+      pi.registerCommand("sakura-resume", {
+        description: "Resume an incomplete Sakura task from its last safe checkpoint",
+        handler: async (args, ctx) => {
+          if (!ctx.isIdle()) {
+            ctx.ui.notify("当前 Agent 仍在运行，请等待结束后再恢复任务。", "warning");
+            return;
+          }
+          try {
+            const requestedId = args.trim();
+            const summaries = await options.traceStore!.listResumable(workspacePath);
+            const selected = requestedId
+              ? summaries.find((summary) => summary.runId === requestedId)
+              : summaries[0];
+            if (!selected) {
+              ctx.ui.notify("没有可恢复的 Sakura 任务。", "info");
+              return;
+            }
+            const task = coordinator.snapshot;
+            if (task.inFlightMutation !== undefined) {
+              ctx.ui.notify(
+                `任务 ${selected.runId} 存在未确认的 ${task.inFlightMutation.kind === "file" ? "文件修改" : "命令执行"}。\n`
+                + "Sakura 不会自动重放该操作；请先检查当前 Diff，并重新提交需求或完成人工恢复确认。",
+                "warning",
+              );
+              return;
+            }
+            if (task.stage === "blocked") {
+              ctx.ui.notify(
+                `任务 ${selected.runId} 当前仍被工作流阻断：${sanitizeText(task.blockedReason ?? "未提供原因")}。\n`
+                + "请先处理阻断原因，再恢复 Agent Loop。",
+                "warning",
+              );
+              return;
+            }
+            const run = await options.traceStore!.resume(workspacePath, selected.runId);
+            if (!run) {
+              ctx.ui.notify(`未找到 Sakura Trace：${sanitizeText(selected.runId)}`, "error");
+              return;
+            }
+            activeTrace = run;
+            traceOutcome = "completed";
+            traceOutcomeReason = undefined;
+            const checkpoint = run.summary.checkpoint;
+            const message = [
+              `[Sakura 恢复任务 ${run.summary.runId}]`,
+              "请从最近一次安全检查点继续执行，不要重复已经完成的步骤。",
+              ...(checkpoint === undefined ? [] : [
+                `已完成步骤：${checkpoint.completedSteps.join(", ") || "无"}`,
+                `待执行步骤：${checkpoint.pendingSteps.join(", ") || "无"}`,
+                `变更文件：${checkpoint.changedFiles.join(", ") || "无"}`,
+              ]),
+              "如果发现工作区与检查点不一致，请先停止并向用户说明。",
+            ].join("\n");
+            pi.sendUserMessage(message);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            ctx.ui.notify(`Sakura 任务恢复失败：${sanitizeText(message)}`, "error");
+          }
+        },
+      });
+
+      pi.registerCommand("sakura-cancel", {
+        description: "Cancel an active Sakura task and persist the cancellation",
+        handler: async (args, ctx) => {
+          try {
+            const requestedId = args.trim();
+            const run = requestedId
+              ? await options.traceStore!.load(workspacePath, requestedId)
+              : activeTrace;
+            if (!run) {
+              ctx.ui.notify("没有找到可取消的 Sakura 任务。", "info");
+              return;
+            }
+            if (["completed", "cancelled"].includes(run.summary.status)) {
+              ctx.ui.notify(`任务 ${run.summary.runId} 当前状态为 ${run.summary.status}，无需取消。`, "info");
+              return;
+            }
+            await run.cancel("用户取消任务");
+            if (run.summary.runId === activeTrace?.summary.runId && !ctx.isIdle()) ctx.abort();
+            ctx.ui.notify(`Sakura 任务已取消：${run.summary.runId}`, "info");
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            ctx.ui.notify(`Sakura 任务取消失败：${sanitizeText(message)}`, "error");
+          }
+        },
+      });
+    }
 
     if (options.usageController) {
       pi.registerCommand("sakura-usage", {
@@ -603,6 +812,11 @@ export function createSakuraExtension(
       try {
         await coordinator.refresh();
       } catch {
+        await recordTrace((run) => run.record("tool_call_blocked", {
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          reason: "Unable to refresh Sakura workflow state",
+        }));
         return {
           block: true,
           reason: "Unable to refresh Sakura workflow state; tool execution is blocked",
@@ -610,6 +824,11 @@ export function createSakuraExtension(
       }
 
       if (coSubmittedMutationCallIds.delete(event.toolCallId)) {
+        await recordTrace((run) => run.record("tool_call_blocked", {
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          reason: "Mutations cannot run in the same response as a workflow submission or validation",
+        }));
         return {
           block: true,
           reason: "Mutations cannot run in the same response as a workflow submission or validation",
@@ -617,14 +836,29 @@ export function createSakuraExtension(
       }
 
       const input: Record<string, unknown> = isRecord(event?.input) ? event.input : {};
+      await recordTrace((run) => run.record("tool_call_started", {
+        toolName: event.toolName,
+        toolCallId: event.toolCallId,
+        input,
+      }));
       // This guards direct model tool misuse, not filesystem TOCTOU races or a system sandbox.
       if (PATH_TOOLS.has(event.toolName) && !await hasWorkspacePaths(workspacePath, workspaceRealPath, input)) {
+        await recordTrace((run) => run.record("tool_call_blocked", {
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          reason: "File paths must remain within the Sakura workspace",
+        }));
         return { block: true, reason: "File paths must remain within the Sakura workspace" };
       }
 
       const snapshot = coordinator.snapshot;
       const decision = decideToolCall(snapshot.stage, event.toolName, input, snapshot.plan !== undefined, snapshot.quality?.approval ?? "not_required", snapshot.git?.status ?? "not_prepared", snapshot.git?.delivery?.status ?? "ready", snapshot.git?.delivery?.inFlight !== undefined);
       if (!decision.allowed) {
+        await recordTrace((run) => run.record("tool_call_blocked", {
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          reason: decision.reason ?? "Blocked by Sakura policy",
+        }));
         return { block: true, reason: decision.reason ?? "Blocked by Sakura policy" };
       }
 
@@ -650,6 +884,11 @@ export function createSakuraExtension(
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           await coordinator.blockGitPreparation(reason).catch(() => undefined);
+          await recordTrace((run) => run.record("tool_call_blocked", {
+            toolName: event.toolName,
+            toolCallId: event.toolCallId,
+            reason: "Git workspace state changed",
+          }));
           return { block: true, reason: "Git 工作区状态已变化，Sakura 已阻止本次修改，请重新准备开发分支" };
         }
       }
@@ -660,11 +899,21 @@ export function createSakuraExtension(
           ? await workspaceRelativePath(workspacePath, workspaceRealPath, path)
           : undefined;
         if (!relativePath) {
+          await recordTrace((run) => run.record("tool_call_blocked", {
+            toolName: event.toolName,
+            toolCallId: event.toolCallId,
+            reason: "File paths must remain within the Sakura workspace",
+          }));
           return { block: true, reason: "File paths must remain within the Sakura workspace" };
         }
         try {
           await coordinator.beginFileMutation(relativePath);
         } catch {
+          await recordTrace((run) => run.record("tool_call_blocked", {
+            toolName: event.toolName,
+            toolCallId: event.toolCallId,
+            reason: "Unable to persist the Sakura mutation barrier",
+          }));
           return {
             block: true,
             reason: "Unable to persist the Sakura mutation barrier; file mutation is blocked",
@@ -675,6 +924,11 @@ export function createSakuraExtension(
         try {
           await coordinator.beginBashMutation();
         } catch {
+          await recordTrace((run) => run.record("tool_call_blocked", {
+            toolName: event.toolName,
+            toolCallId: event.toolCallId,
+            reason: "Unable to persist the Sakura mutation barrier",
+          }));
           return {
             block: true,
             reason: "Unable to persist the Sakura mutation barrier; command execution is blocked",
@@ -690,6 +944,12 @@ export function createSakuraExtension(
         entry.type === "text" ? { ...entry, text: sanitizeText(entry.text) } : entry
       );
       const details = sanitizeToolResultDetails(event.details);
+      await recordTrace((run) => run.record("tool_call_finished", {
+        toolName: event.toolName,
+        toolCallId: event.toolCallId,
+        isError: event.isError,
+        ...(details === undefined ? {} : { details }),
+      }));
       const mutation = inFlightMutations.get(event.toolCallId);
       inFlightMutations.delete(event.toolCallId);
       if (mutation && !event.isError) {
@@ -704,9 +964,11 @@ export function createSakuraExtension(
             type: "text",
             text: "Sakura could not persist mutation completion; further mutations remain blocked.",
           }];
+          await checkpointTrace("after_tool", "修改完成状态未能持久化");
           return { content, details, isError: true };
         }
       }
+      await checkpointTrace("after_tool", event.isError ? "工具调用失败" : undefined);
       return content || details !== undefined ? { content, details } : undefined;
     });
   };

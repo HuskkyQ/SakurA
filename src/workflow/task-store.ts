@@ -22,7 +22,11 @@ import type {
   RequirementItem,
   RequirementQuestion,
   ReviewFinding,
+  ReviewEvidence,
   ReviewReport,
+  ReviewRequirementCoverage,
+  ReviewTestGap,
+  SemanticReviewReport,
   TaskState,
 } from "./types.js";
 
@@ -655,13 +659,17 @@ function isGitPreparationState(value: unknown, requirementRevision: number): val
 
 function isReviewReport(value: unknown, requirementRevision: number): value is ReviewReport {
   if (!isRecord(value)
-    || !hasOnlyKeys(value, ["version", "requirementRevision", "status", "summary", "changedFiles", "findings", "updatedAt"])
+    || !hasOnlyKeys(value, ["version", "requirementRevision", "status", "summary", "changedFiles", "findings", "evidence", "diffFingerprint", "coverage", "uncoveredRequirementIds", "updatedAt"])
     || value.version !== 1
     || value.requirementRevision !== requirementRevision
     || (value.status !== "not_run" && value.status !== "clean" && value.status !== "findings" && value.status !== "incomplete")
     || !isStringArray(value.changedFiles)
     || !Array.isArray(value.findings)
     || !value.findings.every(isReviewFinding)
+    || (value.evidence !== undefined && !isReviewEvidence(value.evidence))
+    || (value.diffFingerprint !== undefined && !isReviewFingerprint(value.diffFingerprint))
+    || (value.coverage !== undefined && !isReviewCoverageArray(value.coverage))
+    || (value.uncoveredRequirementIds !== undefined && !isRequirementIdArray(value.uncoveredRequirementIds))
     || typeof value.summary !== "string"
     || typeof value.updatedAt !== "string") {
     return false;
@@ -675,7 +683,7 @@ function isReviewReport(value: unknown, requirementRevision: number): value is R
 
 function isReviewFinding(value: unknown): value is ReviewFinding {
   return isRecord(value)
-    && hasOnlyKeys(value, ["id", "category", "severity", "file", "line", "title", "reason", "impact", "suggestion"])
+    && hasOnlyKeys(value, ["id", "category", "severity", "file", "line", "title", "reason", "impact", "suggestion", "requirementIds", "confidence", "evidence"])
     && typeof value.id === "string" && /^REV-[1-9][0-9]*$/u.test(value.id)
     && (value.category === "issue" || value.category === "style" || value.category === "uncertain")
     && (value.severity === "critical" || value.severity === "high" || value.severity === "medium" || value.severity === "low" || value.severity === "info")
@@ -684,7 +692,61 @@ function isReviewFinding(value: unknown): value is ReviewFinding {
     && typeof value.title === "string" && value.title === sanitizeText(value.title)
     && typeof value.reason === "string" && value.reason === sanitizeText(value.reason)
     && typeof value.impact === "string" && value.impact === sanitizeText(value.impact)
-    && typeof value.suggestion === "string" && value.suggestion === sanitizeText(value.suggestion);
+    && typeof value.suggestion === "string" && value.suggestion === sanitizeText(value.suggestion)
+    && (value.requirementIds === undefined || isRequirementIdArray(value.requirementIds))
+    && (value.confidence === undefined || value.confidence === "high" || value.confidence === "medium" || value.confidence === "low")
+    && (value.evidence === undefined || (typeof value.evidence === "string" && value.evidence === sanitizeText(value.evidence)));
+}
+
+function isReviewEvidence(value: unknown): value is ReviewEvidence {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["requirementIds", "affectedFiles", "affectedTests", "selectedChecks", "checkStatus"])
+    && isStringArray(value.requirementIds)
+    && value.requirementIds.every((id) => id.length > 0 && id === sanitizeText(id))
+    && isStringArray(value.affectedFiles)
+    && value.affectedFiles.every(isSafeRelativePath)
+    && isStringArray(value.affectedTests)
+    && value.affectedTests.every(isSafeRelativePath)
+    && isStringArray(value.selectedChecks)
+    && value.selectedChecks.every((check) => check.length > 0 && check === sanitizeText(check))
+    && (value.checkStatus === "not_run" || value.checkStatus === "passed" || value.checkStatus === "failed" || value.checkStatus === "not_configured" || value.checkStatus === "incomplete");
+}
+
+function isReviewFingerprint(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+}
+
+function isReviewCoverageArray(value: unknown): value is ReviewRequirementCoverage[] {
+  return Array.isArray(value) && value.every(isReviewRequirementCoverage)
+    && new Set(value.map((entry) => entry.requirementId)).size === value.length;
+}
+
+function isReviewRequirementCoverage(value: unknown): value is ReviewRequirementCoverage {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["requirementId", "status", "evidence"])
+    && isRequirementId(value.requirementId)
+    && (value.status === "verified" || value.status === "not_verified" || value.status === "not_applicable")
+    && typeof value.evidence === "string"
+    && value.evidence.trim().length > 0
+    && value.evidence === sanitizeText(value.evidence);
+}
+
+function isRequirementIdArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isRequirementId) && new Set(value).size === value.length;
+}
+
+function isRequirementId(value: unknown): value is string {
+  return typeof value === "string" && /^(?:BUG|FEATURE|NFR)-[1-9][0-9]*$/u.test(value);
+}
+
+function sanitizeReviewEvidence(evidence: ReviewEvidence): ReviewEvidence {
+  return {
+    requirementIds: evidence.requirementIds.map(sanitizeText),
+    affectedFiles: evidence.affectedFiles.map(sanitizeText),
+    affectedTests: evidence.affectedTests.map(sanitizeText),
+    selectedChecks: evidence.selectedChecks.map(sanitizeText),
+    checkStatus: evidence.checkStatus,
+  };
 }
 
 function sanitizeReviewReport(report: ReviewReport): ReviewReport {
@@ -704,21 +766,47 @@ function sanitizeReviewReport(report: ReviewReport): ReviewReport {
       reason: sanitizeText(finding.reason),
       impact: sanitizeText(finding.impact),
       suggestion: sanitizeText(finding.suggestion),
+      ...(finding.requirementIds === undefined ? {} : { requirementIds: [...finding.requirementIds] }),
+      ...(finding.confidence === undefined ? {} : { confidence: finding.confidence }),
+      ...(finding.evidence === undefined ? {} : { evidence: sanitizeText(finding.evidence) }),
     })),
+    ...(report.evidence === undefined ? {} : { evidence: sanitizeReviewEvidence(report.evidence) }),
+    ...(report.diffFingerprint === undefined ? {} : { diffFingerprint: report.diffFingerprint }),
+    ...(report.coverage === undefined ? {} : { coverage: report.coverage.map(sanitizeReviewRequirementCoverage) }),
+    ...(report.uncoveredRequirementIds === undefined ? {} : { uncoveredRequirementIds: [...report.uncoveredRequirementIds] }),
     updatedAt: sanitizeText(report.updatedAt),
+  };
+}
+
+function sanitizeReviewRequirementCoverage(entry: ReviewRequirementCoverage): ReviewRequirementCoverage {
+  return {
+    requirementId: entry.requirementId,
+    status: entry.status,
+    evidence: sanitizeText(entry.evidence),
   };
 }
 
 function isQualityCheckReport(value: unknown): value is QualityCheckReport {
   return isRecord(value)
-    && hasOnlyKeys(value, ["status", "selectedChecks", "skippedChecks", "diagnostics", "updatedAt"])
+    && hasOnlyKeys(value, ["status", "selectedChecks", "skippedChecks", "diagnostics", "testGaps", "semantic", "updatedAt"])
     && (value.status === "not_run" || value.status === "passed" || value.status === "failed" || value.status === "not_configured" || value.status === "incomplete")
     && isStringArray(value.selectedChecks)
     && isStringArray(value.skippedChecks)
     && Array.isArray(value.diagnostics)
     && value.diagnostics.every(isCheckDiagnostic)
+    && (value.testGaps === undefined || (Array.isArray(value.testGaps) && value.testGaps.every(isReviewTestGap)))
+    && (value.semantic === undefined || isSemanticReviewReport(value.semantic))
     && typeof value.updatedAt === "string"
     && value.updatedAt === sanitizeText(value.updatedAt);
+}
+
+function isReviewTestGap(value: unknown): value is ReviewTestGap {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["file", "reason", "suggestedTests"])
+    && typeof value.file === "string" && isSafeRelativePath(value.file)
+    && typeof value.reason === "string" && value.reason === sanitizeText(value.reason)
+    && isStringArray(value.suggestedTests)
+    && value.suggestedTests.every(isSafeRelativePath);
 }
 
 function isCheckDiagnostic(value: unknown): value is CheckDiagnostic {
@@ -749,7 +837,61 @@ function sanitizeQualityCheckReport(report: QualityCheckReport): QualityCheckRep
       ...(diagnostic.line === undefined ? {} : { line: diagnostic.line }),
       ...(diagnostic.column === undefined ? {} : { column: diagnostic.column }),
     })),
+    ...(report.testGaps === undefined ? {} : {
+      testGaps: report.testGaps.map((gap) => ({
+        file: sanitizeText(gap.file),
+        reason: sanitizeText(gap.reason),
+        suggestedTests: gap.suggestedTests.map(sanitizeText),
+      })),
+    }),
+    ...(report.semantic === undefined ? {} : { semantic: sanitizeSemanticReviewReport(report.semantic) }),
     updatedAt: sanitizeText(report.updatedAt),
+  };
+}
+
+function isSemanticReviewReport(value: unknown): value is SemanticReviewReport {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["version", "status", "confidence", "changes", "warnings"])
+    && value.version === 1
+    && (value.status === "ready" || value.status === "not_available" || value.status === "incomplete")
+    && (value.confidence === "high" || value.confidence === "medium" || value.confidence === "low")
+    && Array.isArray(value.changes)
+    && value.changes.every(isSemanticReviewChange)
+    && isStringArray(value.warnings)
+    && value.warnings.every((warning) => warning === sanitizeText(warning));
+}
+
+function isSemanticReviewChange(value: unknown): boolean {
+  return isRecord(value)
+    && hasOnlyKeys(value, ["kind", "file", "line", "name", "confidence", "summary", "evidence", "affectedFiles", "affectedTests"])
+    && (value.kind === "signature_changed" || value.kind === "export_removed" || value.kind === "export_added")
+    && typeof value.file === "string" && isSafeRelativePath(value.file)
+    && typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0
+    && typeof value.name === "string" && value.name === sanitizeText(value.name)
+    && (value.confidence === "high" || value.confidence === "medium" || value.confidence === "low")
+    && typeof value.summary === "string" && value.summary === sanitizeText(value.summary)
+    && typeof value.evidence === "string" && value.evidence === sanitizeText(value.evidence)
+    && isStringArray(value.affectedFiles) && value.affectedFiles.every(isSafeRelativePath)
+    && isStringArray(value.affectedTests) && value.affectedTests.every(isSafeRelativePath);
+}
+
+function sanitizeSemanticReviewReport(report: SemanticReviewReport): SemanticReviewReport {
+  return {
+    version: 1,
+    status: report.status,
+    confidence: report.confidence,
+    changes: report.changes.map((change) => ({
+      kind: change.kind,
+      file: sanitizeText(change.file),
+      line: change.line,
+      name: sanitizeText(change.name),
+      confidence: change.confidence,
+      summary: sanitizeText(change.summary),
+      evidence: sanitizeText(change.evidence),
+      affectedFiles: change.affectedFiles.map(sanitizeText),
+      affectedTests: change.affectedTests.map(sanitizeText),
+    })),
+    warnings: report.warnings.map(sanitizeText),
   };
 }
 

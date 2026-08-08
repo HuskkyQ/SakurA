@@ -136,6 +136,36 @@ test("marks traceability ready only when the plan and quality and delivery evide
   assert.match(missingReport.warnings.join(";"), /需求|任务计划|测试|Git/u);
 });
 
+test("uses explicit Review requirement links when a finding file is outside the requirement scope", () => {
+  const linked = structuredClone(state);
+  linked.changedFiles = ["docs/README.md"];
+  linked.quality!.review = {
+    version: 1,
+    requirementRevision: 1,
+    status: "findings",
+    summary: "发现与认证需求相关的文档问题。",
+    changedFiles: ["docs/README.md"],
+    findings: [{
+      id: "REV-1",
+      category: "issue",
+      severity: "medium",
+      file: "docs/README.md",
+      title: "文档与认证行为不一致",
+      reason: "文档没有说明超时行为。",
+      impact: "用户可能误解认证失败处理。",
+      suggestion: "补充认证超时说明。",
+      requirementIds: ["BUG-1"],
+    }],
+    updatedAt: "2026-08-05T02:00:00.000Z",
+  };
+  linked.quality!.approval = "required";
+
+  const report = buildTraceabilityReport(linked, new Date("2026-08-05T03:00:00.000Z"));
+
+  assert.deepEqual(report.entries.find(({ requirementId }) => requirementId === "BUG-1")?.reviewFindingIds, ["REV-1"]);
+  assert.deepEqual(report.unlinkedReviewFindingIds, []);
+});
+
 test("trace_requirements exposes the read-only report without persisting workflow state", async () => {
   const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }>();
   registerTraceabilityTool({

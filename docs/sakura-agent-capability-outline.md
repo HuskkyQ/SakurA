@@ -10,7 +10,7 @@
 
 安装后可使用 `sakura` 或简写命令 `skr` 启动同一个 Sakura Agent。
 
-联网搜索需要配置 `SAKURA_BRAVE_SEARCH_API_KEY`（也兼容 `BRAVE_SEARCH_API_KEY`）；抓取公开 URL 不需要搜索 Key。单次任务默认最多运行 40 个回合、10 分钟，可通过 `SAKURA_MAX_TURNS` 和 `SAKURA_MAX_DURATION_MS` 调整。
+联网搜索需要配置 `SAKURA_TAVILY_API_KEY`（也兼容 `TAVILY_API_KEY`）；抓取公开 URL 不需要搜索 Key。单次任务默认最多运行 40 个回合、10 分钟，可通过 `SAKURA_MAX_TURNS` 和 `SAKURA_MAX_DURATION_MS` 调整。
 
 模型和认证默认使用 Sakura 独立目录 `~/.sakura/agent`（可通过 `SAKURA_AGENT_DIR` 覆盖）。首次启动只从 Pi 复制 `models.json`、`auth.json` 和 `settings.json`，之后不再持续同步。交互中可使用 Pi 内置 `/model`，也可使用 Sakura 专属 `/sakura-model` 或 `/sakura-model provider/model` 手动切换；`/sakura-status` 会显示当前 Provider 和模型。自动路由默认关闭，可使用 `/sakura-routing on|off`，并通过 `/sakura-routing set <任务类型> <provider/model>` 和 `/sakura-routing fallback <provider/model...>` 配置；配置保存在 Sakura 独立目录的 `routing.json`。
 
@@ -73,7 +73,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [~] 观察 → 工具调用 → 结果处理 → 继续执行（由 Pi 底座提供）
 - [~] 结构化任务计划和依赖管理（已支持 `suggest_plan` 确定性拆解、`task_readiness` 就绪任务发现、里程碑、子任务、依赖校验和修改前强制门禁；模型语义拆解仍待补充）
 - [~] 子任务并行预览（`task_readiness` 根据依赖和作用范围给出只读并行候选；实际并发执行和资源配额仍待补充）
-- [~] 中断、恢复、重试和循环检测（Pi 提供基础能力，Sakura 已增加回合和时间保护）
+- [~] 中断、恢复、重试和循环检测（已增加回合/时间保护、脱敏结构化 Trace、检查点、`/sakura-trace`、`/sakura-resume` 和 `/sakura-cancel`；存在未确认修改时仍需人工检查，自动重放和细粒度步骤重试待补充）
 - [~] 最大步数、预算和执行时间限制（已实现回合数和时间限制，费用预算待补充）
 - [ ] 多 Agent / Subagent 协作
 - [x] 需求未确认时阻止修改类操作
@@ -89,7 +89,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 工具路径、命令和输出安全检查
 - [~] 仅加载 Sakura 内置工作流扩展
 - [ ] 可配置的 Skills 生命周期和版本管理
-- [~] HTTP/API 外部工具（已支持 Brave 搜索和公开 URL 抓取）
+- [~] HTTP/API 外部工具（已支持 Tavily 搜索和公开 URL 抓取）
 - [ ] 工具超时、重试、权限和资源配额
 
 ### 3.4 项目理解与代码智能
@@ -98,8 +98,8 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 有边界的目录结构树扫描
 - [x] 深度、条目数和工作区范围限制
 - [x] 符号链接越界和恶意仓库内容防护
-- [~] AST 分析（已支持 TypeScript/JavaScript 导入 AST 与 `inspect_symbols` 符号提取，语义级分析仍待补充）
-- [~] 依赖图和调用链分析（已支持 `inspect_symbols` 相对导入依赖图和基于静态标识符的同文件/具名导入调用边，动态调用、方法分派和完整调用链仍待补充）
+- [~] AST 分析（已支持 TypeScript/JavaScript 导入 AST、`inspect_symbols` 符号提取，以及 Review 对 Git 基线和当前代码的导出符号/签名比较；完整类型系统语义仍待补充）
+- [~] 依赖图和调用链分析（已支持相对导入依赖图向受影响文件和测试传播，并将语义变化关联到调用方；动态调用、方法分派和完整符号级调用链仍待补充）
 - [x] 有边界的符号索引（`inspect_symbols` 支持 TypeScript/JavaScript 顶层函数、类、接口、类型、枚举、变量和导出标记查询）
 - [~] 符号索引增量更新（会话内复用未变化文件并清理删除文件，跨进程持久化和更细粒度依赖失效仍待补充）
 - [ ] LSP / 类型系统集成
@@ -137,10 +137,10 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 基础自动化测试和类型检查
 - [x] 构建验证和依赖安全审计
 - [x] 工具结果、异常路径和并发状态测试
-- [~] 自动识别新增代码的潜在问题（`review_changes` 对新增行提供凭据字面量、eval、显式 any、调试输出等有限静态提示；语义判断仍由 Agent 完成）
+- [~] 自动识别新增代码的潜在问题（`review_changes` 对新增行提供凭据字面量、eval、显式 any、调试输出等提示；`run_checks` 另提供导出删除、公共符号签名变化和新增导出的 AST 语义证据，最终语义判断仍由 Agent 完成）
 - [x] Diff 级 Code Review（`review_changes` 已覆盖已跟踪和未跟踪文件）
 - [x] 严重级别、文件位置和修复建议（`submit_review` 校验并持久化字段）
-- [~] 自动运行项目已有 check、test、build 脚本（`run_checks` 支持受控脚本、AST 影响分析和变更相关测试选择，脚本生态仍有限）
+- [~] 自动运行项目已有 check、test、build 脚本（`run_checks` 支持受控脚本、AST 影响分析、语义高风险变化自动升级完整检查和变更相关测试选择，脚本生态仍有限）
 - [x] 回归测试选择（按变更路径匹配 `test:*` 脚本）
 - [~] 失败诊断（已覆盖类型、断言、Lint、超时和环境错误的启发式分类）
 - [ ] 性能、安全和覆盖率检查
@@ -197,7 +197,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [~] 任务进度和阶段展示（`/sakura-status` 可展示计划进度）
 - [ ] Web UI
 - [ ] IDE 插件
-- [ ] 中断、继续和历史任务管理
+- [~] 中断、继续和历史任务管理（Trace MVP 支持活动任务、历史执行事件查看和安全检查点恢复；跨会话完整任务管理待补充）
 - [ ] 多用户、角色和权限管理
 
 ### 3.12 工程化、观测与评测
@@ -207,7 +207,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 构建和依赖审计
 - [x] Sakura 独立配置目录，并在首次启动时复制 Pi 的模型、认证和设置
 - [~] Provider、模型和工具配置管理（Provider/模型从 Sakura `models.json` 加载，认证使用 Sakura `auth.json`，选择结果写入 Sakura `settings.json`；`/sakura-config status|validate` 提供脱敏校验，`migrate` 提供先校验、默认不覆盖的 Pi 配置迁移，交互式编辑器和 JSONC 完整兼容仍待补充）
-- [ ] 结构化日志和 Trace
+- [x] 结构化日志和 Trace（本地脱敏 JSONL 事件、任务摘要、检查点和 `/sakura-trace` 查看）
 - [~] Token、费用、延迟和成功率指标（Token/费用/上下文已可通过 `/sakura-usage` 查看，延迟、成功率和持久化指标待补充）
 - [ ] 失败样本收集和回放
 - [ ] Agent 基准评测集
@@ -236,17 +236,17 @@ Sakura 以以下组合构成完整 Coding Agent：
 - Sakura 使用独立的 `~/.sakura/agent` 配置和会话目录，首次启动可从 Pi 配置初始化；Skill 同时支持共享目录和 Sakura 专属目录。
 - Sakura 使用独立 Provider/模型目录，支持 `/model` 和 `/sakura-model` 手动切换，`/sakura-status` 显示当前选择；`/sakura-routing` 支持按任务类型自动选模型、配置备用模型并在确定性 Provider 错误后重试。
 - `user_memory_*` 提供独立于项目的用户偏好/工作习惯记忆，保存和删除均需 `confirmed=true`，不自动抽取且拒绝凭据。
-- 222 项自动化测试（含需求拆解、里程碑/子任务依赖、任务就绪发现与并行预览、需求追踪、符号索引与会话内增量缓存、Provider 配置校验/脱敏/迁移、Review 新增行静态提示、任务计划门禁、Review 持久化、硬确认、AST 变更影响分析、自动回归测试选择、失败诊断、Git 交付闭环、Sakura Provider/模型切换、自动路由与质量/成本策略、用量统计、本地知识索引、过期索引保护、Embedding 配置/HTTP 适配、增量向量、混合检索、确定性重排和失败回退、项目记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖、当前工作区持久化会话搜索与时间线回读、用户记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖），以及类型检查、构建和依赖审计。
+- 244 项自动化测试（含需求拆解、里程碑/子任务依赖、任务就绪发现与并行预览、需求追踪、符号索引与会话内增量缓存、Provider 配置校验/脱敏/迁移、Review 新增行静态提示、任务计划门禁、Review 持久化、硬确认、AST 变更影响分析、AST 语义 Review、调用方和测试影响传播、自动回归测试选择、失败诊断、Git 交付闭环、Sakura Provider/模型切换、自动路由与质量/成本策略、用量统计、本地知识索引、过期索引保护、Embedding 配置/HTTP 适配、增量向量、混合检索、确定性重排和失败回退、项目记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖、当前工作区持久化会话搜索与时间线回读、用户记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖、结构化 Trace 和安全检查点恢复），以及类型检查、构建和依赖审计。
 
 ### 当前明确缺口
 
 1. Provider 配置文件的交互式编辑、JSONC 完整兼容，以及更细粒度的自动路由/预算策略。
-2. 更完整的自动 Code Review 与测试验证（当前已完成 Diff、导入依赖影响分析、相关测试选择、报告持久化、硬确认和启发式诊断；AST 级语义 Review、覆盖率和更精确的失败归因仍待补充）。
+2. 更完整的自动 Code Review 与测试验证（当前已完成 Diff、导入依赖影响分析、导出符号/签名语义 Review、相关测试选择、报告持久化、硬确认和启发式诊断；覆盖率和更精确的失败归因仍待补充）。
 3. Git 完整回滚 PR、冲突辅助解决和变更日志自动生成。
 4. 完整持久化对话、用户长期记忆和 RAG 知识库（当前已有当前工作区会话搜索、独立用户记忆 MVP、项目记忆与关键词 + 可选 Embedding 混合检索及本地重排；完整时间线、语义会话检索、独立向量数据库、远程重排、自动记忆抽取和多用户隔离仍待补）。
 5. AST、LSP、依赖图和调用链等深度代码理解。
 6. 并行子任务、多 Agent 协作和更强的模型语义拆解。
-7. Token/费用/Trace、评测集和服务化部署。
+7. Token/费用的延迟/成功率指标、评测集和服务化部署。
 
 ## 5. 后续开发阶段建议
 
@@ -254,7 +254,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 目标：每次代码变更后自动发现问题，并用测试验证。
 
-当前增量已落地：`review_changes` 在工作区固定范围内读取受限 Git Diff（包括未跟踪文件），并对新增行给出凭据字面量、eval、显式 any、调试输出等候选提示；`run_checks` 使用 TypeScript/JavaScript 导入 AST 构建反向依赖图，识别受影响文件和测试，在配置或未知变更时自动回退完整检查，并保存影响分析与失败诊断；`submit_review` 持久化结构化报告并在有未解决发现时触发硬门禁。静态提示必须由 Agent 结合上下文复核，后续重点是 AST 级语义 Review、覆盖率、调用链影响图和更精确的失败归因。
+当前增量已落地：`review_changes` 在工作区固定范围内读取受限 Git Diff（包括未跟踪文件），并对新增行给出凭据字面量、eval、显式 any、调试输出等候选提示；`run_checks` 使用 TypeScript/JavaScript 导入 AST 构建反向依赖图，比较 Git 基线和当前 AST，识别导出符号移除、公共函数/方法/类型签名变化和新增导出，关联调用方文件与测试，并在高风险语义变化、配置或未知变更时自动回退完整检查；语法解析不完整或动态模块引用会标记低置信度并给出人工确认警告，同时保存影响分析、语义证据和失败诊断；`submit_review` 持久化结构化报告并在有未解决发现时触发硬门禁。静态提示和语义证据仍必须由 Agent 结合上下文复核，后续重点是覆盖率和更精确的失败归因。
 
 完成标准：
 

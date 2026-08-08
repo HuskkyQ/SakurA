@@ -55,9 +55,11 @@ export function buildTraceabilityReport(state: TaskState, now = new Date()): Tra
       ...tasks.flatMap((item) => item.scope ?? []),
     ].map(normalizePath).filter(Boolean));
     const entryChangedFiles = changedFiles.filter((file) => scopes.some((scope) => pathMatchesScope(file, scope)));
-    const entryFindings = reviewFindings.filter((finding) =>
-      entryChangedFiles.includes(normalizePath(finding.file))
-      || scopes.some((scope) => pathMatchesScope(finding.file, scope)));
+    const entryFindings = reviewFindings.filter((finding) => {
+      if (finding.requirementIds !== undefined) return finding.requirementIds.includes(requirement.id);
+      return entryChangedFiles.includes(normalizePath(finding.file))
+        || scopes.some((scope) => pathMatchesScope(finding.file, scope));
+    });
     return {
       requirementId: requirement.id,
       kind: requirement.kind,

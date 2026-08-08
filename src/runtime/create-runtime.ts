@@ -24,6 +24,7 @@ import { indexSakuraSessionHistory, readSakuraSessionHistory } from "../session/
 import { SAKURA_SYSTEM_PROMPT } from "./system-prompt.js";
 import { resolveSakuraAgentDir } from "./config.js";
 import type { SakuraUsageController } from "./usage.js";
+import { TraceStore } from "../workflow/trace.js";
 
 const ACTIVE_TOOLS = [
   "read",
@@ -142,6 +143,7 @@ export async function createSakuraRuntime(
         usageController,
         knowledgeStoreDir: agentDir,
         networkAgentDir: agentDir,
+        traceStore: new TraceStore(join(agentDir, "runs")),
       }),
     };
     const services = await createAgentSessionServices({

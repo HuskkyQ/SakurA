@@ -18,8 +18,9 @@ import {
   TaskStore,
 } from "./task-store.js";
 import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan.js";
+import { collectReviewSnapshot } from "../review/service.js";
 import type { CheckRunResult } from "../review/service.js";
-import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewReport, TaskPlan, TaskState } from "./types.js";
+import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewEvidence, ReviewReport, ReviewRequirementCoverage, ReviewTestGap, TaskPlan, TaskState } from "./types.js";
 
 const MUTATION_IN_FLIGHT_REASON = "Mutation completion is not durably confirmed; verify the change and resubmit requirements to recover before further mutations";
 const GIT_PREPARATION_IN_FLIGHT_REASON = "Git workspace preparation is in progress; verify the repository state before allowing mutations";
@@ -212,12 +213,14 @@ export class TaskCoordinator {
   async assertGitDeliveryReady(operation: GitApprovalOperation): Promise<void> {
     await this.enqueue(async () => {
       assertGitDeliveryPreconditions(this.state, operation);
+      if (operation === "commit") await assertCurrentReviewFingerprint(this.state);
     });
   }
 
   async beginGitDelivery(operation: GitApprovalOperation): Promise<void> {
     await this.enqueue(async () => {
       assertGitDeliveryPreconditions(this.state, operation);
+      if (operation === "commit") await assertCurrentReviewFingerprint(this.state);
       assertGitApproval(this.state, operation);
       const delivery = this.state.git!.delivery ?? { status: "ready" as const };
       const updatedAt = new Date().toISOString();
@@ -368,7 +371,7 @@ export class TaskCoordinator {
         throw new Error("Review reports require confirmed requirements and a task plan");
       }
       const quality = this.state.quality ?? createQualityState(this.state.requirementRevision, this.state.changedFiles);
-      const sanitizedReport = sanitizeReviewReportForState(report, this.state.requirementRevision);
+      const sanitizedReport = sanitizeReviewReportForState(report, this.state.requirementRevision, this.state.changedFiles, this.state.requirements);
       const approval = sanitizedReport.status === "clean" ? "not_required" : "required";
       const nextQuality: QualityState = {
         ...quality,
@@ -400,6 +403,8 @@ export class TaskCoordinator {
           ...(diagnostic.line === undefined ? {} : { line: diagnostic.line }),
           ...(diagnostic.column === undefined ? {} : { column: diagnostic.column }),
         })),
+        ...(result.testGaps === undefined ? {} : { testGaps: result.testGaps.map(sanitizeReviewTestGap) }),
+        ...(result.semantic === undefined ? {} : { semantic: sanitizeSemanticReviewReport(result.semantic) }),
         updatedAt: new Date().toISOString(),
       };
       const nextQuality: QualityState = {
@@ -626,6 +631,7 @@ function createQualityState(requirementRevision: number, changedFiles: string[])
       selectedChecks: [],
       skippedChecks: [],
       diagnostics: [],
+      testGaps: [],
       updatedAt,
     },
     approval: "not_required",
@@ -633,7 +639,7 @@ function createQualityState(requirementRevision: number, changedFiles: string[])
   };
 }
 
-function sanitizeReviewReportForState(report: ReviewReport, requirementRevision: number): ReviewReport {
+function sanitizeReviewReportForState(report: ReviewReport, requirementRevision: number, expectedChangedFiles: string[], requirements: RequirementDraft): ReviewReport {
   if (report.version !== 1 || report.requirementRevision !== requirementRevision) {
     throw new Error("Review report must match the current requirement revision");
   }
@@ -646,9 +652,19 @@ function sanitizeReviewReportForState(report: ReviewReport, requirementRevision:
   if (report.status === "not_run") {
     throw new Error("Submit a completed Review report instead of not_run");
   }
+  if (expectedChangedFiles.length > 0 && !samePathSet(report.changedFiles, expectedChangedFiles)) {
+    throw new Error("Review changed-file scope is stale or incomplete; rerun Review for the current changed files");
+  }
   if (report.changedFiles.some((file) => !isSafeReviewPath(file)) || report.findings.some((finding) => !isSafeReviewPath(finding.file))) {
     throw new Error("Review paths must remain relative to the workspace");
   }
+  if (report.diffFingerprint !== undefined && !isReviewFingerprint(report.diffFingerprint)) {
+    throw new Error("Review diff fingerprint is invalid");
+  }
+  const coverage = report.coverage === undefined ? undefined : sanitizeReviewCoverage(report.coverage, requirements);
+  const uncoveredRequirementIds = coverage === undefined
+    ? undefined
+    : requirements.items.map((item) => item.id).filter((id) => !coverage.some((entry) => entry.requirementId === id));
   return {
     version: 1,
     requirementRevision,
@@ -665,9 +681,114 @@ function sanitizeReviewReportForState(report: ReviewReport, requirementRevision:
       reason: sanitizeText(finding.reason),
       impact: sanitizeText(finding.impact),
       suggestion: sanitizeText(finding.suggestion),
+      ...(finding.requirementIds === undefined ? {} : { requirementIds: sanitizeReviewRequirementIds(finding.requirementIds, requirements, "Review finding") }),
+      ...(finding.confidence === undefined ? {} : { confidence: finding.confidence }),
+      ...(finding.evidence === undefined ? {} : { evidence: sanitizeText(finding.evidence) }),
     })),
+    ...(report.evidence === undefined ? {} : { evidence: sanitizeReviewEvidence(report.evidence) }),
+    ...(report.diffFingerprint === undefined ? {} : { diffFingerprint: report.diffFingerprint }),
+    ...(coverage === undefined ? {} : { coverage }),
+    ...(uncoveredRequirementIds === undefined ? {} : { uncoveredRequirementIds }),
     updatedAt: sanitizeText(report.updatedAt),
   };
+}
+
+function sanitizeReviewCoverage(coverage: ReviewRequirementCoverage[], requirements: RequirementDraft): ReviewRequirementCoverage[] {
+  const requirementIds = new Set<string>();
+  return coverage.map((entry) => {
+    if (!requirements.items.some((item) => item.id === entry.requirementId)) {
+      throw new Error(`Review coverage references unknown requirement ${entry.requirementId}`);
+    }
+    if (requirementIds.has(entry.requirementId)) {
+      throw new Error(`Review coverage contains duplicate requirement ${entry.requirementId}`);
+    }
+    requirementIds.add(entry.requirementId);
+    if (entry.evidence.trim().length === 0) {
+      throw new Error(`Review coverage evidence is required for ${entry.requirementId}`);
+    }
+    return {
+      requirementId: entry.requirementId,
+      status: entry.status,
+      evidence: sanitizeText(entry.evidence),
+    };
+  });
+}
+
+function sanitizeReviewRequirementIds(ids: string[], requirements: RequirementDraft, label: string): string[] {
+  const knownIds = new Set(requirements.items.map((item) => item.id));
+  const uniqueIds = new Set<string>();
+  for (const id of ids) {
+    if (!knownIds.has(id)) throw new Error(`${label} references unknown requirement ${id}`);
+    if (uniqueIds.has(id)) throw new Error(`${label} contains duplicate requirement ${id}`);
+    uniqueIds.add(id);
+  }
+  return [...uniqueIds];
+}
+
+function sanitizeReviewEvidence(evidence: ReviewEvidence): ReviewEvidence {
+  if (evidence.affectedFiles.some((file) => !isSafeReviewPath(file)) || evidence.affectedTests.some((file) => !isSafeReviewPath(file))) {
+    throw new Error("Review evidence paths must remain relative to the workspace");
+  }
+  return {
+    requirementIds: evidence.requirementIds.map(sanitizeText),
+    affectedFiles: evidence.affectedFiles.map(sanitizeText),
+    affectedTests: evidence.affectedTests.map(sanitizeText),
+    selectedChecks: evidence.selectedChecks.map(sanitizeText),
+    checkStatus: evidence.checkStatus,
+  };
+}
+
+function sanitizeReviewTestGap(gap: ReviewTestGap): ReviewTestGap {
+  if (!isSafeReviewPath(gap.file) || gap.suggestedTests.some((file) => !isSafeReviewPath(file))) {
+    throw new Error("Review test-gap paths must remain relative to the workspace");
+  }
+  return {
+    file: sanitizeText(gap.file),
+    reason: sanitizeText(gap.reason),
+    suggestedTests: gap.suggestedTests.map(sanitizeText),
+  };
+}
+
+function sanitizeSemanticReviewReport(report: QualityCheckReport["semantic"]): NonNullable<QualityCheckReport["semantic"]> {
+  if (report === undefined) throw new Error("Semantic Review report is missing");
+  return {
+    version: 1,
+    status: report.status,
+    confidence: report.confidence,
+    changes: report.changes.map((change) => ({
+      kind: change.kind,
+      file: sanitizeText(change.file),
+      line: change.line,
+      name: sanitizeText(change.name),
+      confidence: change.confidence,
+      summary: sanitizeText(change.summary),
+      evidence: sanitizeText(change.evidence),
+      affectedFiles: change.affectedFiles.map(sanitizeText),
+      affectedTests: change.affectedTests.map(sanitizeText),
+    })),
+    warnings: report.warnings.map(sanitizeText),
+  };
+}
+
+function samePathSet(left: string[], right: string[]): boolean {
+  const normalize = (paths: string[]) => [...new Set(paths)].sort();
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+
+function isReviewFingerprint(value: string): boolean {
+  return /^[0-9a-f]{64}$/u.test(value);
+}
+
+async function assertCurrentReviewFingerprint(state: TaskState): Promise<void> {
+  const expected = state.quality?.review.diffFingerprint;
+  if (expected === undefined) return;
+  const snapshot = await collectReviewSnapshot(state.workspace);
+  if (snapshot.status === "not_available") {
+    throw new Error("Git commit requires a readable current Review diff; rerun Review after restoring the Git workspace");
+  }
+  if (snapshot.fingerprint !== expected) {
+    throw new Error("Review diff fingerprint is stale; rerun Review and automated checks before committing");
+  }
 }
 
 function isSafeReviewPath(value: string): boolean {

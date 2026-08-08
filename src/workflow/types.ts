@@ -71,12 +71,15 @@ export type InFlightMutation =
 export type ReviewFindingCategory = "issue" | "style" | "uncertain";
 export type ReviewSeverity = "critical" | "high" | "medium" | "low" | "info";
 export type ReviewStatus = "not_run" | "clean" | "findings" | "incomplete";
+export type ReviewCoverageStatus = "verified" | "not_verified" | "not_applicable";
 export type ReviewApprovalStatus = "not_required" | "required" | "approved";
 export type QualityCheckStatus = "not_run" | "passed" | "failed" | "not_configured" | "incomplete";
 export type FailureCategory = "type_error" | "test_failure" | "lint" | "runtime" | "timeout" | "command" | "unknown";
 export type ChangeImpactStatus = "ready" | "not_available" | "incomplete";
 export type ChangeImpactConfidence = "high" | "medium" | "low";
 export type ChangeImpactRisk = "high" | "medium" | "low";
+export type SemanticReviewStatus = "ready" | "not_available" | "incomplete";
+export type SemanticReviewChangeKind = "signature_changed" | "export_removed" | "export_added";
 export type GitPreparationStatus = "not_prepared" | "prepared" | "blocked";
 export type GitDeliveryStatus = "ready" | "committed" | "pushed" | "pr_open" | "merged" | "rolled_back" | "blocked";
 export type GitApprovalOperation = "commit" | "push" | "create_pr" | "merge" | "rollback";
@@ -143,6 +146,23 @@ export interface ReviewFinding {
   reason: string;
   impact: string;
   suggestion: string;
+  requirementIds?: string[];
+  confidence?: ChangeImpactConfidence;
+  evidence?: string;
+}
+
+export interface ReviewRequirementCoverage {
+  requirementId: string;
+  status: ReviewCoverageStatus;
+  evidence: string;
+}
+
+export interface ReviewEvidence {
+  requirementIds: string[];
+  affectedFiles: string[];
+  affectedTests: string[];
+  selectedChecks: string[];
+  checkStatus: QualityCheckStatus;
 }
 
 export interface ReviewReport {
@@ -152,6 +172,10 @@ export interface ReviewReport {
   summary: string;
   changedFiles: string[];
   findings: ReviewFinding[];
+  evidence?: ReviewEvidence;
+  diffFingerprint?: string;
+  coverage?: ReviewRequirementCoverage[];
+  uncoveredRequirementIds?: string[];
   updatedAt: string;
 }
 
@@ -185,11 +209,39 @@ export interface ChangeImpactReport {
   updatedAt: string;
 }
 
+export interface ReviewTestGap {
+  file: string;
+  reason: string;
+  suggestedTests: string[];
+}
+
+export interface SemanticReviewChange {
+  kind: SemanticReviewChangeKind;
+  file: string;
+  line: number;
+  name: string;
+  confidence: ChangeImpactConfidence;
+  summary: string;
+  evidence: string;
+  affectedFiles: string[];
+  affectedTests: string[];
+}
+
+export interface SemanticReviewReport {
+  version: 1;
+  status: SemanticReviewStatus;
+  confidence: ChangeImpactConfidence;
+  changes: SemanticReviewChange[];
+  warnings: string[];
+}
+
 export interface QualityCheckReport {
   status: QualityCheckStatus;
   selectedChecks: string[];
   skippedChecks: string[];
   diagnostics: CheckDiagnostic[];
+  testGaps?: ReviewTestGap[];
+  semantic?: SemanticReviewReport;
   updatedAt: string;
 }
 

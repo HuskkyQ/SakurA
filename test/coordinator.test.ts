@@ -140,6 +140,24 @@ const passedChecks: CheckRunResult = {
   skippedChecks: [],
   checks: [],
   diagnostics: [],
+  testGaps: [],
+  semantic: {
+    version: 1,
+    status: "ready",
+    confidence: "high",
+    changes: [{
+      kind: "signature_changed",
+      file: "src/a.ts",
+      line: 3,
+      name: "createUser",
+      confidence: "high",
+      summary: "导出符号签名发生变化：createUser",
+      evidence: "基线签名：<>(name:string):string；当前签名：<>(name:string,role:string):string",
+      affectedFiles: ["src/b.ts"],
+      affectedTests: ["test/a.test.ts"],
+    }],
+    warnings: [],
+  },
   warnings: [],
 };
 
@@ -195,6 +213,7 @@ test("persists the Git delivery lifecycle and blocks commit until the plan, Revi
     await coordinator.submitReview(cleanReview);
     await coordinator.recordCheckResult(passedChecks);
     assert.deepEqual(coordinator.snapshot.quality?.impact?.affectedTests, ["test/a.test.ts"]);
+    assert.equal(coordinator.snapshot.quality?.checks.semantic?.changes[0]?.name, "createUser");
     await coordinator.approveGitDelivery("commit");
     await coordinator.beginGitDelivery("commit");
     assert.equal(coordinator.snapshot.git?.delivery?.inFlight?.operation, "commit");
@@ -565,6 +584,7 @@ test("persists automated check status and diagnostics in the quality state", asy
       file: "src/a.ts",
       line: 7,
     }],
+    testGaps: [],
     warnings: [],
   };
 

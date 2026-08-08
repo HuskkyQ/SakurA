@@ -1,13 +1,17 @@
+import { createHash } from "node:crypto";
 import { execFile as execFileCallback } from "node:child_process";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
-import type { ChangeImpactReport, CheckDiagnostic } from "../workflow/types.js";
+import type { ChangeImpactReport, CheckDiagnostic, ReviewTestGap, SemanticReviewReport } from "../workflow/types.js";
 import { analyzeChangeImpact } from "./impact.js";
+import { analyzeSemanticReview } from "./semantic.js";
 
 export { analyzeChangeImpact } from "./impact.js";
 export type { AnalyzeChangeImpactOptions } from "./impact.js";
+export { analyzeSemanticReview } from "./semantic.js";
+export type { AnalyzeSemanticReviewOptions } from "./semantic.js";
 
 const execFile = promisify(execFileCallback);
 
@@ -27,6 +31,7 @@ export interface ReviewSnapshot {
   changedFiles: string[];
   diff: string;
   truncated: boolean;
+  fingerprint: string;
   heuristicFindings: ReviewHeuristicFinding[];
   warnings: string[];
 }
@@ -45,6 +50,16 @@ export interface ReviewHeuristicFinding {
 export interface ReviewSnapshotOptions {
   maxDiffBytes?: number;
   signal?: AbortSignal;
+}
+
+export function createReviewFingerprint(changedFiles: string[], diff: string, truncated = false): string {
+  return createHash("sha256")
+    .update(JSON.stringify({
+      changedFiles: [...new Set(changedFiles)].sort(),
+      diff,
+      truncated,
+    }))
+    .digest("hex");
 }
 
 export type CheckStatus = "passed" | "failed" | "skipped";
@@ -68,6 +83,8 @@ export interface CheckRunResult {
   skippedChecks: string[];
   checks: CheckResult[];
   diagnostics: CheckDiagnostic[];
+  testGaps: ReviewTestGap[];
+  semantic?: SemanticReviewReport;
   warnings: string[];
 }
 
@@ -96,6 +113,7 @@ export async function collectReviewSnapshot(
       changedFiles: [],
       diff: "",
       truncated: false,
+      fingerprint: createReviewFingerprint([], ""),
       heuristicFindings: [],
       warnings: [`Git repository unavailable: ${errorMessage(error)}`],
     };
@@ -150,6 +168,7 @@ export async function collectReviewSnapshot(
     changedFiles,
     diff: bounded.text,
     truncated: bounded.truncated,
+    fingerprint: createReviewFingerprint(changedFiles, bounded.text, bounded.truncated),
     heuristicFindings: analyzeReviewHeuristics(bounded.text),
     warnings,
   };
@@ -166,7 +185,14 @@ export async function runProjectChecks(
     ...(options.changedFiles === undefined ? {} : { changedFiles: options.changedFiles }),
     ...(options.signal ? { signal: options.signal } : {}),
   });
+  const semantic = await analyzeSemanticReview(root, {
+    ...(options.changedFiles === undefined ? {} : { changedFiles: options.changedFiles }),
+    dependencyEdges: impact.dependencyEdges,
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  const effectiveImpact = requireFullCheckForSemanticChanges(impact, semantic);
   const selectionFiles = [...new Set([...(options.changedFiles ?? []), ...impact.affectedFiles, ...impact.affectedTests])];
+  const testGaps = detectTestGaps(options.changedFiles ?? impact.changedFiles, impact);
   let packageJson: { scripts?: Record<string, unknown> };
   try {
     packageJson = JSON.parse(await readFile(resolve(root, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
@@ -174,36 +200,42 @@ export async function runProjectChecks(
     if (isMissingFile(error)) {
       return {
         status: "not_configured",
-        impact,
+        impact: effectiveImpact,
         selectedChecks: [],
         skippedChecks: [],
         checks: [],
         diagnostics: [],
-        warnings: [...impact.warnings, "package.json not found"],
+        testGaps,
+        semantic,
+        warnings: [...effectiveImpact.warnings, ...semantic.warnings, "package.json not found"],
       };
     }
     return {
       status: "incomplete",
-      impact,
+      impact: effectiveImpact,
       selectedChecks: [],
       skippedChecks: [],
       checks: [],
       diagnostics: [],
-      warnings: [...impact.warnings, `Cannot read package.json: ${errorMessage(error)}`],
+      testGaps,
+      semantic,
+      warnings: [...effectiveImpact.warnings, ...semantic.warnings, `Cannot read package.json: ${errorMessage(error)}`],
     };
   }
 
   const scripts = packageJson.scripts ?? {};
-  const selection = selectCheckScripts(scripts, selectionFiles, impact.fullCheckRequired);
+  const selection = selectCheckScripts(scripts, selectionFiles, effectiveImpact.fullCheckRequired);
   if (selection.selected.length === 0) {
     return {
       status: "not_configured",
-      impact,
+      impact: effectiveImpact,
       selectedChecks: [],
       skippedChecks: selection.candidates,
       checks: [],
       diagnostics: [],
-      warnings: [...impact.warnings, "No supported check scripts found (check, test, build, or scoped test scripts)"],
+      testGaps,
+      semantic,
+      warnings: [...effectiveImpact.warnings, ...semantic.warnings, "No supported check scripts found (check, test, build, or scoped test scripts)"],
     };
   }
 
@@ -237,13 +269,71 @@ export async function runProjectChecks(
   return {
     status: checks.some((check) => check.status === "failed") ? "failed" : "passed",
     packageManager,
-    impact,
+    impact: effectiveImpact,
     selectedChecks: selection.selected,
     skippedChecks: selection.candidates.filter((name) => !selection.selected.includes(name)),
     checks,
     diagnostics,
-    warnings: impact.warnings,
+    testGaps,
+    semantic,
+    warnings: [...effectiveImpact.warnings, ...semantic.warnings],
   };
+}
+
+function requireFullCheckForSemanticChanges(impact: ChangeImpactReport, semantic: SemanticReviewReport): ChangeImpactReport {
+  const highRiskChange = semantic.changes.some((change) => change.kind === "signature_changed" || change.kind === "export_removed");
+  const uncertainAnalysis = semantic.status === "incomplete" && semantic.changes.length > 0;
+  if (!highRiskChange && !uncertainAnalysis) return impact;
+  const warnings = [...impact.warnings];
+  if (highRiskChange) warnings.push("检测到导出 API 或符号签名变化，需要执行完整检查。");
+  if (uncertainAnalysis) warnings.push("语义影响分析不完整，需要执行完整检查并人工确认动态或解析不确定项。");
+  return {
+    ...impact,
+    risk: "high",
+    fullCheckRequired: true,
+    warnings: [...new Set(warnings)],
+  };
+}
+
+function detectTestGaps(changedFiles: string[], impact: ChangeImpactReport): ReviewTestGap[] {
+  const testFiles = [...new Set([
+    ...impact.affectedTests,
+    ...changedFiles.filter(isTestFile),
+  ])];
+  return changedFiles
+    .filter(isTestCandidate)
+    .filter((file) => !testFiles.some((testFile) => isRelatedTest(file, testFile)))
+    .map((file) => ({
+      file,
+      reason: "未发现与该变更文件直接对应的测试，当前自动检查不能证明其回归行为已覆盖。",
+      suggestedTests: [suggestTestPath(file)],
+    }));
+}
+
+function isTestCandidate(file: string): boolean {
+  return /\.(?:[cm]?[jt]sx?)$/u.test(file)
+    && !/\.d\.[cm]?ts$/u.test(file)
+    && !isTestFile(file);
+}
+
+function isTestFile(file: string): boolean {
+  return /(?:^|[/\\])(?:test|tests|__tests__)(?:[/\\]|$)/u.test(file)
+    || /\.(?:test|spec)\.[^.]+$/u.test(file);
+}
+
+function isRelatedTest(sourceFile: string, testFile: string): boolean {
+  const sourceName = sourceFile.split(/[\\/]/u).pop()?.split(".")[0]?.toLowerCase();
+  if (!sourceName || sourceName.length < 2) return false;
+  const testName = testFile.split(/[\\/]/u).pop()?.toLowerCase() ?? "";
+  return testName.split(".").includes(sourceName) || testName.includes(`${sourceName}.`);
+}
+
+function suggestTestPath(file: string): string {
+  const segments = file.split(/[\\/]/u);
+  const name = segments.pop() ?? file;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return [...segments, `${stem}.test${dot > 0 ? name.slice(dot) : ".ts"}`].join("/");
 }
 
 function selectCheckScripts(scripts: Record<string, unknown>, changedFiles: string[], fullCheckRequired = false): { selected: string[]; candidates: string[] } {

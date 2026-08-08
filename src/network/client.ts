@@ -2,10 +2,10 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 
-const BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
-export const BRAVE_SEARCH_API_URL = "https://brave.com/search/api/";
-export const BRAVE_SEARCH_API_KEYS_URL = "https://api-dashboard.search.brave.com/app/keys";
-const BRAVE_SEARCH_SECRETS_FILE = "network.json";
+const TAVILY_SEARCH_ENDPOINT = "https://api.tavily.com/search";
+export const TAVILY_API_URL = "https://tavily.com/";
+export const TAVILY_API_KEYS_URL = "https://app.tavily.com";
+const TAVILY_SECRETS_FILE = "network.json";
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024;
 const DEFAULT_MAX_RETRIES = 2;
@@ -39,21 +39,21 @@ export interface FetchedUrlResult {
   truncated: boolean;
 }
 
-export function braveSearchSetupMessage(): string {
+export function tavilySearchSetupMessage(): string {
   return [
-    "Sakura 联网搜索需要配置 Brave Search API Key。",
-    `获取说明：${BRAVE_SEARCH_API_URL}`,
-    `登录并创建 Key：${BRAVE_SEARCH_API_KEYS_URL}`,
-    "也可以通过环境变量 SAKURA_BRAVE_SEARCH_API_KEY 配置。",
+    "Sakura 联网搜索需要配置 Tavily API Key。",
+    `获取说明：${TAVILY_API_URL}`,
+    `登录并创建 Key：${TAVILY_API_KEYS_URL}`,
+    "也可以通过环境变量 SAKURA_TAVILY_API_KEY 配置。",
     "配置后可以重试当前搜索。",
   ].join("\n");
 }
 
-export async function loadBraveSearchApiKey(agentDir: string): Promise<string | undefined> {
+export async function loadTavilyApiKey(agentDir: string): Promise<string | undefined> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(join(resolve(agentDir), BRAVE_SEARCH_SECRETS_FILE), "utf8"));
-    if (!isRecord(parsed) || typeof parsed.braveSearchApiKey !== "string") return undefined;
-    const apiKey = parsed.braveSearchApiKey.trim();
+    const parsed: unknown = JSON.parse(await readFile(join(resolve(agentDir), TAVILY_SECRETS_FILE), "utf8"));
+    if (!isRecord(parsed) || typeof parsed.tavilyApiKey !== "string") return undefined;
+    const apiKey = parsed.tavilyApiKey.trim();
     return apiKey || undefined;
   } catch (error) {
     if (isErrnoException(error) && error.code === "ENOENT") return undefined;
@@ -61,17 +61,17 @@ export async function loadBraveSearchApiKey(agentDir: string): Promise<string | 
   }
 }
 
-export async function saveBraveSearchApiKey(agentDir: string, apiKey: string): Promise<void> {
+export async function saveTavilyApiKey(agentDir: string, apiKey: string): Promise<void> {
   const normalized = apiKey.trim();
-  if (!normalized) throw new Error("Brave Search API Key cannot be empty");
+  if (!normalized) throw new Error("Tavily API Key cannot be empty");
   const directory = resolve(agentDir);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, BRAVE_SEARCH_SECRETS_FILE);
-  await writeFile(path, `${JSON.stringify({ version: 1, braveSearchApiKey: normalized }, null, 2)}\n`, { mode: 0o600 });
+  const path = join(directory, TAVILY_SECRETS_FILE);
+  await writeFile(path, `${JSON.stringify({ version: 1, tavilyApiKey: normalized }, null, 2)}\n`, { mode: 0o600 });
   await chmod(path, 0o600).catch(() => undefined);
 }
 
-export async function searchBrave(
+export async function searchTavily(
   query: string,
   options: WebRequestOptions & { apiKey: string; maxResults?: number },
 ): Promise<WebSearchResult> {
@@ -81,34 +81,41 @@ export async function searchBrave(
     throw new Error(`Search query cannot exceed ${MAX_QUERY_LENGTH} characters`);
   }
   if (!options.apiKey.trim()) {
-    throw new Error(`SAKURA_BRAVE_SEARCH_API_KEY is required for web_search\n${braveSearchSetupMessage()}`);
+    throw new Error(`SAKURA_TAVILY_API_KEY is required for web_search\n${tavilySearchSetupMessage()}`);
   }
   const maxResults = options.maxResults ?? 5;
   if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20) {
     throw new Error("maxResults must be an integer from 1 to 20");
   }
 
-  const url = new URL(BRAVE_SEARCH_ENDPOINT);
-  url.searchParams.set("q", normalizedQuery);
-  url.searchParams.set("count", String(maxResults));
+  const url = new URL(TAVILY_SEARCH_ENDPOINT);
   const response = await requestWithRetry(url, {
     ...options,
+    method: "POST",
     headers: {
       Accept: "application/json",
-      "X-Subscription-Token": options.apiKey,
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${options.apiKey.trim()}`,
     },
+    body: JSON.stringify({
+      query: normalizedQuery,
+      search_depth: "basic",
+      include_answer: false,
+      include_raw_content: false,
+      max_results: maxResults,
+    }),
   });
   const body = await readBoundedText(response, options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES);
-  if (!response.ok) throw new Error(`Brave Search request failed (${response.status})`);
+  if (!response.ok) throw new Error(`Tavily Search request failed (${response.status})`);
 
   let payload: unknown;
   try {
     payload = JSON.parse(body);
   } catch {
-    throw new Error("Brave Search returned invalid JSON");
+    throw new Error("Tavily Search returned invalid JSON");
   }
-  const rawResults = isRecord(payload) && isRecord(payload.web) && Array.isArray(payload.web.results)
-    ? payload.web.results
+  const rawResults = isRecord(payload) && Array.isArray(payload.results)
+    ? payload.results
     : [];
   return {
     query: normalizedQuery,
@@ -119,7 +126,7 @@ export async function searchBrave(
       return [{
         title: cleanText(entry.title, 240),
         url: urlValue,
-        description: cleanText(entry.description, 1000),
+        description: cleanText(entry.content ?? entry.raw_content ?? entry.description, 1000),
       }];
     }),
   };
@@ -163,7 +170,7 @@ export function isPublicHttpUrl(value: string): boolean {
   return true;
 }
 
-async function requestWithRetry(url: string | URL, options: WebRequestOptions & { headers: HeadersInit }): Promise<Response> {
+async function requestWithRetry(url: string | URL, options: WebRequestOptions & { headers: HeadersInit; method?: string; body?: BodyInit }): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const sleep = options.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
@@ -176,7 +183,12 @@ async function requestWithRetry(url: string | URL, options: WebRequestOptions & 
     options.signal?.addEventListener("abort", abortFromCaller, { once: true });
     const timeout = setTimeout(() => controller.abort(new Error("Web request timed out")), timeoutMs);
     try {
-      const response = await fetchImpl(url, { headers: options.headers, signal: controller.signal });
+      const response = await fetchImpl(url, {
+        headers: options.headers,
+        ...(options.method === undefined ? {} : { method: options.method }),
+        ...(options.body === undefined ? {} : { body: options.body }),
+        signal: controller.signal,
+      });
       if (isRetryableStatus(response.status) && attempt < maxRetries) {
         await response.body?.cancel();
         await sleep(250 * (attempt + 1));

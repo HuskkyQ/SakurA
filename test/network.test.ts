@@ -7,44 +7,44 @@ import test from "node:test";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 import {
-  BRAVE_SEARCH_API_KEYS_URL,
-  BRAVE_SEARCH_API_URL,
-  braveSearchSetupMessage,
+  TAVILY_API_KEYS_URL,
+  TAVILY_API_URL,
+  tavilySearchSetupMessage,
   fetchUrl,
-  loadBraveSearchApiKey,
-  saveBraveSearchApiKey,
-  searchBrave,
+  loadTavilyApiKey,
+  saveTavilyApiKey,
+  searchTavily,
 } from "../src/network/client.js";
 import { registerWebTools } from "../src/network/tool.js";
 
-test("provides official Brave setup guidance when search credentials are missing", () => {
-  const message = braveSearchSetupMessage();
+test("provides official Tavily setup guidance when search credentials are missing", () => {
+  const message = tavilySearchSetupMessage();
 
-  assert.equal(BRAVE_SEARCH_API_URL, "https://brave.com/search/api/");
-  assert.equal(BRAVE_SEARCH_API_KEYS_URL, "https://api-dashboard.search.brave.com/app/keys");
-  assert.match(message, /Brave Search API Key/u);
-  assert.match(message, new RegExp(BRAVE_SEARCH_API_URL.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
-  assert.match(message, new RegExp(BRAVE_SEARCH_API_KEYS_URL.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+  assert.equal(TAVILY_API_URL, "https://tavily.com/");
+  assert.equal(TAVILY_API_KEYS_URL, "https://app.tavily.com");
+  assert.match(message, /Tavily API Key/u);
+  assert.match(message, new RegExp(TAVILY_API_URL.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+  assert.match(message, new RegExp(TAVILY_API_KEYS_URL.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
 });
 
-test("persists a Brave Search key inside Sakura's private agent directory", async () => {
+test("persists a Tavily key inside Sakura's private agent directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-network-"));
   try {
-    await saveBraveSearchApiKey(root, "brave-secret");
+    await saveTavilyApiKey(root, "tavily-secret");
 
-    assert.equal(await loadBraveSearchApiKey(root), "brave-secret");
+    assert.equal(await loadTavilyApiKey(root), "tavily-secret");
     const path = join(root, "network.json");
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
       version: 1,
-      braveSearchApiKey: "brave-secret",
+      tavilyApiKey: "tavily-secret",
     });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("prompts for a missing Brave key once, persists it, and retries the search", async () => {
+test("prompts for a missing Tavily key once, persists it, and retries the search", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-network-prompt-"));
   const registered = new Map<string, ToolDefinition>();
   let inputCalls = 0;
@@ -71,7 +71,7 @@ test("prompts for a missing Brave key once, persists it, and retries the search"
         notify: (message: string) => notifications.push(message),
         input: async () => {
           inputCalls += 1;
-          return "entered-brave-key";
+          return "entered-tavily-key";
         },
       },
     };
@@ -81,10 +81,10 @@ test("prompts for a missing Brave key once, persists it, and retries the search"
 
     assert.equal(inputCalls, 1);
     assert.equal(notifications.length, 2);
-    assert.match(notifications[0] ?? "", /https:\/\/brave\.com\/search\/api\//u);
-    assert.equal((first.details as { results: Array<{ description: string }> }).results[0]?.description, "entered-brave-key");
-    assert.equal((second.details as { results: Array<{ description: string }> }).results[0]?.description, "entered-brave-key");
-    assert.equal(await loadBraveSearchApiKey(root), "entered-brave-key");
+    assert.match(notifications[0] ?? "", /https:\/\/app\.tavily\.com/u);
+    assert.equal((first.details as { results: Array<{ description: string }> }).results[0]?.description, "entered-tavily-key");
+    assert.equal((second.details as { results: Array<{ description: string }> }).results[0]?.description, "entered-tavily-key");
+    assert.equal(await loadTavilyApiKey(root), "entered-tavily-key");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -107,49 +107,58 @@ test("returns setup guidance without prompting in non-interactive mode", async (
   );
   const text = result.content[0]?.type === "text" ? result.content[0].text : "";
   assert.equal((result as { isError?: boolean }).isError, true);
-  assert.match(text, /SAKURA_BRAVE_SEARCH_API_KEY/u);
-  assert.match(text, /api-dashboard\.search\.brave\.com\/app\/keys/u);
+  assert.match(text, /SAKURA_TAVILY_API_KEY/u);
+  assert.match(text, /app\.tavily\.com/u);
 });
 
-test("searchBrave sends the query and returns bounded source results", async () => {
+test("searchTavily sends the query and returns bounded source results", async () => {
   let requestedUrl = "";
   let requestedHeaders: HeadersInit | undefined;
-  const result = await searchBrave("Sakura coding agent", {
+  let requestedBody = "";
+  const result = await searchTavily("Sakura coding agent", {
     apiKey: "secret-key",
     maxResults: 2,
     fetchImpl: async (input, init) => {
       requestedUrl = String(input);
       requestedHeaders = init?.headers;
+      requestedBody = String(init?.body ?? "");
       return new Response(JSON.stringify({
-        web: {
-          results: [
-            { title: "First", url: "https://example.com/1", description: "one" },
-            { title: "Second", url: "https://example.com/2", description: "two" },
-            { title: "Ignored", url: "https://example.com/3", description: "three" },
-          ],
-        },
+        query: "Sakura coding agent",
+        results: [
+          { title: "First", url: "https://example.com/1", content: "one" },
+          { title: "Second", url: "https://example.com/2", content: "two" },
+          { title: "Ignored", url: "https://example.com/3", content: "three" },
+        ],
       }), { status: 200, headers: { "content-type": "application/json" } });
     },
   });
 
-  assert.match(requestedUrl, /q=Sakura(?:\+|%20)coding(?:\+|%20)agent/u);
-  assert.equal(new Headers(requestedHeaders).get("X-Subscription-Token"), "secret-key");
+  assert.equal(requestedUrl, "https://api.tavily.com/search");
+  assert.equal(new Headers(requestedHeaders).get("Authorization"), "Bearer secret-key");
+  assert.equal(new Headers(requestedHeaders).get("Content-Type"), "application/json");
+  assert.deepEqual(JSON.parse(requestedBody), {
+    query: "Sakura coding agent",
+    search_depth: "basic",
+    include_answer: false,
+    include_raw_content: false,
+    max_results: 2,
+  });
   assert.deepEqual(result.results, [
     { title: "First", url: "https://example.com/1", description: "one" },
     { title: "Second", url: "https://example.com/2", description: "two" },
   ]);
 });
 
-test("searchBrave retries a transient upstream failure", async () => {
+test("searchTavily retries a transient upstream failure", async () => {
   let attempts = 0;
-  const result = await searchBrave("retry", {
+  const result = await searchTavily("retry", {
     apiKey: "secret-key",
     maxRetries: 1,
     sleep: async () => undefined,
     fetchImpl: async () => {
       attempts += 1;
       if (attempts === 1) return new Response("temporary", { status: 503 });
-      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ query: "retry", results: [] }), { status: 200 });
     },
   });
 
@@ -157,8 +166,8 @@ test("searchBrave retries a transient upstream failure", async () => {
   assert.deepEqual(result.results, []);
 });
 
-test("searchBrave rejects missing credentials before making a request", async () => {
-  await assert.rejects(searchBrave("query", { apiKey: "" }), /SAKURA_BRAVE_SEARCH_API_KEY[\s\S]*https:\/\/brave\.com\/search\/api\//u);
+test("searchTavily rejects missing credentials before making a request", async () => {
+  await assert.rejects(searchTavily("query", { apiKey: "" }), /SAKURA_TAVILY_API_KEY[\s\S]*https:\/\/app\.tavily\.com/u);
 });
 
 test("fetchUrl extracts readable text, strips scripts, and preserves the source URL", async () => {
