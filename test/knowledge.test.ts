@@ -9,7 +9,7 @@ import {
   indexWorkspaceKnowledge,
   loadWorkspaceKnowledge,
   searchWorkspaceKnowledge,
-} from "../src/knowledge/index.js";
+} from "../src/sakura/features/knowledge/index.js";
 
 async function createKnowledgeFixture(prefix: string): Promise<{
   root: string;

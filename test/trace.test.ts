@@ -9,8 +9,8 @@ import {
   createTaskCheckpoint,
   renderTraceEvents,
   renderTraceSummary,
-} from "../src/workflow/trace.js";
-import type { TaskState } from "../src/workflow/types.js";
+} from "../src/sakura/workflow/trace.js";
+import type { TaskState } from "../src/sakura/workflow/types.js";
 
 function taskState(workspace: string): TaskState {
   return {

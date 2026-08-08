@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { indexProjectSymbols, renderSymbolIndex, SymbolIndexCache } from "../src/project-analysis/symbols.js";
-import { registerSymbolTool } from "../src/project-analysis/symbol-tool.js";
+import { indexProjectSymbols, renderSymbolIndex, SymbolIndexCache } from "../src/sakura/features/project-analysis/symbols.js";
+import { registerSymbolTool } from "../src/sakura/features/project-analysis/symbol-tool.js";
+import { createPiToolContext, createPiToolHarness, toolText } from "./helpers/pi-tool-host.js";
 
 async function createSymbolFixture() {
   const root = await mkdtemp(join(tmpdir(), "sakura-symbols-"));
@@ -70,16 +71,12 @@ test("reports deterministic truncation and tool output for symbol inspection", a
     const result = await indexProjectSymbols(root, { maxFiles: 1 });
     assert.equal(result.truncated, true);
 
-    const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }>();
-    registerSymbolTool({
-      registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }) {
-        registered.set(tool.name, tool);
-      },
-    } as never, root);
-    const tool = registered.get("inspect_symbols");
+    const { tools, registry } = createPiToolHarness();
+    registerSymbolTool(registry, root);
+    const tool = tools.get("inspect_symbols");
     assert.ok(tool);
-    const toolResult = await tool.execute(undefined as never, {} as never);
-    assert.match(toolResult.content[0]?.text ?? "", /符号索引/);
+    const toolResult = await tool.execute("symbols", {}, undefined, undefined, createPiToolContext());
+    assert.match(toolText(toolResult), /符号索引/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

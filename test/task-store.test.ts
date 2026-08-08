@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { hashRequirements, TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
+import { hashRequirements, TaskStateConflictError, TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { RequirementDraft, TaskState } from "../src/sakura/workflow/types.js";
 
 function intakeState(workspace: string): TaskState {
   return {

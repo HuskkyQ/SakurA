@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { main } from "../dist/main.js";
-import { sanitizeText } from "../dist/workflow/task-store.js";
+import { sanitizeText } from "../dist/sakura/workflow/task-store.js";
 
 try {
   process.exitCode = await main(process.argv.slice(2));

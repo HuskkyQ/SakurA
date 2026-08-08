@@ -3,11 +3,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { modelReference } from "../runtime/model-config.js";
-import { isSakuraFallbackEligibleError } from "../runtime/model-routing.js";
-import { decideToolCall } from "../workflow/policy.js";
-import { sanitizeText } from "../workflow/state/index.js";
-import type { GitApprovalOperation } from "../workflow/types.js";
+import { modelReference } from "./model-config.js";
+import { isSakuraFallbackEligibleError } from "./model-routing.js";
+import { decideToolCall } from "../sakura/workflow/policy.js";
+import { sanitizeText } from "../sakura/workflow/state/index.js";
+import type { GitApprovalOperation } from "../sakura/workflow/types.js";
 import type { SakuraPiExtensionContext } from "./types.js";
 
 const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|FEATURE|NFR)-\d+))+)/u;

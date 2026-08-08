@@ -6,10 +6,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { collectReviewSnapshot, runProjectChecks } from "../src/review/service.js";
-import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import { TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, ReviewReport, TaskPlan } from "../src/workflow/types.js";
+import { collectReviewSnapshot, runProjectChecks } from "../src/sakura/features/review/service.js";
+import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
+import { TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { RequirementDraft, ReviewReport, TaskPlan } from "../src/sakura/workflow/types.js";
 
 const execFile = promisify(execFileCallback);
 

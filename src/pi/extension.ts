@@ -1,6 +1,6 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
-import { TaskCoordinator } from "../workflow/coordinator.js";
+import { TaskCoordinator } from "../sakura/workflow/coordinator.js";
 import { createSakuraPiContext } from "./context.js";
 import { registerSakuraCommands } from "./register-commands.js";
 import { registerSakuraLifecycle } from "./lifecycle.js";

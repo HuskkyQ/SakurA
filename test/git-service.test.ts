@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
-import { GitPreparationError, GitService } from "../src/git/service.js";
+import { GitPreparationError, GitService } from "../src/sakura/features/git/service.js";
 
 const execGit = promisify(execFile);
 

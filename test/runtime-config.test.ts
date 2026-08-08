@@ -8,7 +8,7 @@ import {
   initializeSakuraAgentDir,
   initializeSakuraSkills,
   resolveSakuraAgentDir,
-} from "../src/runtime/config.js";
+} from "../src/sakura/runtime/config.js";
 
 test("initializes Sakura config by copying Pi settings without copying runtime resources", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-config-"));

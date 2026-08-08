@@ -11,7 +11,7 @@ import {
   GitHubApiClient,
   GitService,
   type GitPreparationSnapshot,
-} from "../src/git/service.js";
+} from "../src/sakura/features/git/service.js";
 
 const execGit = promisify(execFile);
 

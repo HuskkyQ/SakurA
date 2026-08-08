@@ -4,8 +4,8 @@ import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionFactory, SessionStats } from "@earendil-works/pi-coding-agent";
 
-import { formatSakuraUsage, type SakuraUsageController } from "../src/runtime/usage.js";
-import { createSakuraExtension } from "../src/workflow/extension.js";
+import { formatSakuraUsage, type SakuraUsageController } from "../src/pi/usage.js";
+import { createSakuraExtension } from "../src/pi/compatibility.js";
 
 function stats(): SessionStats {
   return {

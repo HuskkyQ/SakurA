@@ -3,11 +3,11 @@ import { resolve } from "node:path";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { GitService, type GitWorkspaceService } from "../git/service.js";
-import { TaskCoordinator } from "../workflow/coordinator.js";
-import { getLoopGuardOptions, LoopGuard } from "../workflow/loop-guard.js";
-import { createTaskCheckpoint, type TraceCheckpointPhase } from "../workflow/trace.js";
-import type { TraceRun } from "../workflow/trace.js";
+import { GitService, type GitWorkspaceService } from "../sakura/features/git/service.js";
+import { TaskCoordinator } from "../sakura/workflow/coordinator.js";
+import { getLoopGuardOptions, LoopGuard } from "../sakura/workflow/loop-guard.js";
+import { createTaskCheckpoint, type TraceCheckpointPhase } from "../sakura/workflow/trace.js";
+import type { TraceRun } from "../sakura/workflow/trace.js";
 import type { SakuraPiExtensionContext, SakuraPiExtensionOptions } from "./types.js";
 
 export function createSakuraPiContext(

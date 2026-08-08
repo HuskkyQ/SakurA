@@ -51,3 +51,19 @@ test("does not echo an absolute path from an unknown option", async () => {
   assert.equal(exitCode, 2);
   assert.deepEqual(capture.output(), { stdout: "", stderr: "Unknown option: [PATH REDACTED]\n" });
 });
+
+test("dispatches updatepi without starting InteractiveMode", async () => {
+  const capture = captureIo();
+  let called = false;
+
+  const exitCode = await main(["updatepi"], capture.io, {
+    updatePi: async () => {
+      called = true;
+      return 0;
+    },
+  });
+
+  assert.equal(exitCode, 0);
+  assert.equal(called, true);
+  assert.deepEqual(capture.output(), { stdout: "", stderr: "" });
+});

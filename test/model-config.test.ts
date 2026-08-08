@@ -13,8 +13,8 @@ import {
   formatSakuraModelOption,
   listSakuraModelOptions,
   selectSakuraModel,
-} from "../src/runtime/model-config.js";
-import { createSakuraExtension } from "../src/workflow/extension.js";
+} from "../src/pi/model-config.js";
+import { createSakuraExtension } from "../src/pi/compatibility.js";
 
 function model(provider: string, id: string, name = id): Model<Api> {
   return {

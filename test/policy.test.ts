@@ -13,12 +13,12 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 
-import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import { GitPreparationError, type GitPreparationResult, type GitWorkspaceService } from "../src/git/service.js";
-import { createSakuraExtension, isWithinWorkspace } from "../src/workflow/extension.js";
-import { decideToolCall } from "../src/workflow/policy.js";
-import { sanitizeText, TaskStore } from "../src/workflow/task-store.js";
-import type { GitPreparationState, RequirementDraft, TaskPlan, TaskState } from "../src/workflow/types.js";
+import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
+import { GitPreparationError, type GitPreparationResult, type GitWorkspaceService } from "../src/sakura/features/git/service.js";
+import { createSakuraExtension, isWithinWorkspace } from "../src/pi/compatibility.js";
+import { decideToolCall } from "../src/sakura/workflow/policy.js";
+import { sanitizeText, TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { GitPreparationState, RequirementDraft, TaskPlan, TaskState } from "../src/sakura/workflow/types.js";
 
 class FailingTaskStore extends TaskStore {
   failSaves = false;

@@ -3,45 +3,50 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   createConfiguredKnowledgeEmbeddingProvider,
   type KnowledgeEmbeddingModelRegistry,
-} from "../knowledge/embedding.js";
-import { registerKnowledgeTools } from "../knowledge/tool.js";
-import { registerProjectMemoryTools, registerUserMemoryTools } from "../memory/tool.js";
-import { registerWebTools } from "../network/tool.js";
-import { registerProjectTool } from "../project-analysis/tool.js";
-import { registerSymbolTool } from "../project-analysis/symbol-tool.js";
-import { registerRequirementsTool } from "../requirements/tool.js";
-import { registerReviewTools } from "../review/tool.js";
-import { registerSessionReadTool, registerSessionSearchTool } from "../session/tool.js";
-import { registerGitTools } from "../git/tool.js";
-import { registerPlanTools } from "../workflow/plan-tool.js";
-import { registerTaskReadinessTool } from "../workflow/task-readiness-tool.js";
-import { registerTraceabilityTool } from "../workflow/traceability-tool.js";
+} from "../sakura/features/knowledge/embedding.js";
+import { registerKnowledgeTools } from "../sakura/features/knowledge/tool.js";
+import { registerProjectMemoryTools, registerUserMemoryTools } from "../sakura/features/memory/tool.js";
+import { registerWebTools } from "../sakura/features/network/tool.js";
+import { registerProjectTool } from "../sakura/features/project-analysis/tool.js";
+import { registerSymbolTool } from "../sakura/features/project-analysis/symbol-tool.js";
+import { registerRequirementsTool } from "../sakura/features/requirements/tool.js";
+import { registerReviewTools } from "../sakura/features/review/tool.js";
+import { registerSessionReadTool, registerSessionSearchTool } from "../sakura/features/session/tool.js";
+import { registerGitTools } from "../sakura/features/git/tool.js";
+import { registerPlanTools } from "../sakura/workflow/plan-tool.js";
+import { registerTaskReadinessTool } from "../sakura/workflow/task-readiness-tool.js";
+import { registerTraceabilityTool } from "../sakura/workflow/traceability-tool.js";
+import { createPiToolRegistry } from "./tool-adapter.js";
 import type { SakuraPiExtensionContext } from "./types.js";
 
 /** Register Sakura tools in the same stable order as the legacy extension. */
 export function registerSakuraTools(pi: ExtensionAPI, context: SakuraPiExtensionContext): void {
   const { workspacePath, coordinator, options } = context;
-  registerProjectTool(pi, workspacePath);
-  registerSymbolTool(pi, workspacePath);
+  const registry = createPiToolRegistry(pi, {
+    resolveEmbeddings: async (extensionContext) => {
+      if (!options.knowledgeStoreDir) return undefined;
+      return createConfiguredKnowledgeEmbeddingProvider(
+        options.knowledgeStoreDir,
+        extensionContext.modelRegistry as unknown as KnowledgeEmbeddingModelRegistry,
+      );
+    },
+  });
+  registerProjectTool(registry, workspacePath);
+  registerSymbolTool(registry, workspacePath);
   if (options.sessionHistory) {
-    registerSessionSearchTool(pi, workspacePath, options.sessionHistoryDirectory ?? "");
-    registerSessionReadTool(pi, workspacePath, options.sessionHistoryDirectory ?? "");
+    registerSessionSearchTool(registry, workspacePath, options.sessionHistoryDirectory ?? "");
+    registerSessionReadTool(registry, workspacePath, options.sessionHistoryDirectory ?? "");
   }
   if (options.knowledgeStoreDir) {
-    registerKnowledgeTools(pi, workspacePath, options.knowledgeStoreDir, {
-      resolveEmbedding: (ctx) => createConfiguredKnowledgeEmbeddingProvider(
-        options.knowledgeStoreDir!,
-        ctx.modelRegistry as unknown as KnowledgeEmbeddingModelRegistry,
-      ),
-    });
-    registerProjectMemoryTools(pi, workspacePath, options.knowledgeStoreDir);
-    registerUserMemoryTools(pi, options.knowledgeStoreDir);
+    registerKnowledgeTools(registry, workspacePath, options.knowledgeStoreDir);
+    registerProjectMemoryTools(registry, workspacePath, options.knowledgeStoreDir);
+    registerUserMemoryTools(registry, options.knowledgeStoreDir);
   }
-  registerRequirementsTool(pi, coordinator);
-  registerPlanTools(pi, coordinator);
-  registerTraceabilityTool(pi, coordinator);
-  registerTaskReadinessTool(pi, coordinator);
-  registerWebTools(pi, options.networkAgentDir === undefined ? {} : { agentDir: options.networkAgentDir });
-  registerReviewTools(pi, workspacePath, coordinator);
-  registerGitTools(pi, coordinator, context.gitService);
+  registerRequirementsTool(registry, coordinator);
+  registerPlanTools(registry, coordinator);
+  registerTraceabilityTool(registry, coordinator);
+  registerTaskReadinessTool(registry, coordinator);
+  registerWebTools(registry, options.networkAgentDir === undefined ? {} : { agentDir: options.networkAgentDir });
+  registerReviewTools(registry, workspacePath, coordinator);
+  registerGitTools(registry, coordinator, context.gitService);
 }

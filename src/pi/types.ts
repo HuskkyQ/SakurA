@@ -1,14 +1,14 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import type { GitWorkspaceService } from "../git/service.js";
-import type { SakuraModelRoutingController } from "../runtime/model-routing.js";
-import type { SakuraProviderConfigController } from "../runtime/provider-config.js";
-import type { SakuraUsageController } from "../runtime/usage.js";
-import type { SakuraSessionHistoryController } from "../session/history.js";
-import type { TaskCoordinator } from "../workflow/coordinator.js";
-import type { LoopGuard, LoopGuardOptions } from "../workflow/loop-guard.js";
-import type { TraceCheckpointPhase, TraceRun, TraceStore } from "../workflow/trace.js";
+import type { GitWorkspaceService } from "../sakura/features/git/service.js";
+import type { SakuraModelRoutingController } from "./model-routing.js";
+import type { SakuraProviderConfigController } from "../sakura/runtime/provider-config.js";
+import type { SakuraUsageController } from "./usage.js";
+import type { SakuraSessionHistoryController } from "../sakura/features/session/history.js";
+import type { TaskCoordinator } from "../sakura/workflow/coordinator.js";
+import type { LoopGuard, LoopGuardOptions } from "../sakura/workflow/loop-guard.js";
+import type { TraceCheckpointPhase, TraceRun, TraceStore } from "../sakura/workflow/trace.js";
 
 export interface SakuraModelController {
   setModel(model: Model<Api>): Promise<void>;

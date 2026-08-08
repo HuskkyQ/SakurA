@@ -36,9 +36,9 @@
     "node": ">=22.19.0 <27"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "0.83.0",
-    "@earendil-works/pi-coding-agent": "0.83.0",
-    "@earendil-works/pi-tui": "0.83.0",
+    "@earendil-works/pi-ai": "0.84.1",
+    "@earendil-works/pi-coding-agent": "0.84.1",
+    "@earendil-works/pi-tui": "0.84.1",
     "proper-lockfile": "4.1.2",
     "typebox": "1.1.38",
     "typescript": "5.9.3"

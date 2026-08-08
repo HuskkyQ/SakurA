@@ -8,7 +8,7 @@
 
 每次开发新能力时，先在本文件中确认所属模块、当前状态和完成标准，再补充设计文档、实现计划和测试。
 
-安装后可使用 `sakura` 或简写命令 `skr` 启动同一个 Sakura Agent。
+安装后可使用 `sakura` 或简写命令 `skr` 启动同一个 Sakura Agent；在 Sakura 源码目录执行 `sakura updatepi` 或 `skr updatepi` 可将三个 Pi 包更新到最新稳定版本，并自动运行检查、构建和测试。
 
 联网搜索需要配置 `SAKURA_TAVILY_API_KEY`（也兼容 `TAVILY_API_KEY`）；抓取公开 URL 不需要搜索 Key。单次任务默认最多运行 40 个回合、10 分钟，可通过 `SAKURA_MAX_TURNS` 和 `SAKURA_MAX_DURATION_MS` 调整。
 
@@ -59,16 +59,16 @@ Sakura 以以下组合构成完整 Coding Agent：
 Sakura 的入口和 Pi 适配边界如下：
 
 ```text
-src/main.ts → src/runtime/create-runtime.ts → src/pi/extension.ts
-                                      ↓
-                 workflow + review + git + network + knowledge + memory
+src/main.ts → src/pi/cli.ts → src/pi/runtime.ts → src/pi/extension.ts
+                                           ↓
+                 src/sakura/workflow + src/sakura/features/*
 ```
 
 - `src/pi/` 只负责把 Pi Extension、命令、工具和生命周期事件接到 Sakura 能力模块。
-- `src/runtime/` 负责 Sakura 自己的配置目录、Provider/模型、会话和系统提示。
-- `src/workflow/` 负责需求确认、任务计划、状态持久化、Trace 和修改门禁，不依赖终端 UI。
-- `src/workflow/state/` 和 `src/workflow/plan/` 是状态与计划的细分模块，旧入口保留兼容 re-export。
-- `src/review/`、`src/git/`、`src/network/`、`src/knowledge/`、`src/memory/` 和 `src/session/` 是相对独立的领域能力。
+- `src/sakura/runtime/` 负责 Sakura 自己的配置目录、Provider 校验和系统提示；Pi Model/Session 类型适配保留在 `src/pi/`。
+- `src/sakura/workflow/` 负责需求确认、任务计划、状态持久化、Trace 和修改门禁，不依赖终端 UI。
+- `src/sakura/workflow/state/` 和 `src/sakura/workflow/plan/` 是状态与计划的细分模块。
+- `src/sakura/features/` 下的 `review`、`git`、`network`、`knowledge`、`memory`、`session`、`requirements` 和 `project-analysis` 是相对独立的领域能力。
 
 完整目录、依赖方向和持久化边界见 [`docs/architecture/sakura-architecture.md`](architecture/sakura-architecture.md)。
 

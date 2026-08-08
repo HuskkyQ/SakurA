@@ -6,8 +6,8 @@ import test from "node:test";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { createSakuraExtension } from "../src/workflow/extension.js";
-import { TraceStore } from "../src/workflow/trace.js";
+import { createSakuraExtension } from "../src/pi/compatibility.js";
+import { TraceStore } from "../src/sakura/workflow/trace.js";
 
 test("Sakura extension records an Agent Loop and exposes trace and resume commands", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-trace-extension-"));

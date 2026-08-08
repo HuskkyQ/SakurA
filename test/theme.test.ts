@@ -11,9 +11,9 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
-import { createSakuraExtension } from "../src/workflow/extension.js";
-import { buildThemeSelectorItems } from "../src/workflow/theme-selector.js";
-import type { TaskCoordinator } from "../src/workflow/coordinator.js";
+import { createSakuraExtension } from "../src/pi/compatibility.js";
+import { buildThemeSelectorItems } from "../src/pi/theme-selector.js";
+import type { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
 
 const THEME_NAMES = [
   "Sakura Blossom",

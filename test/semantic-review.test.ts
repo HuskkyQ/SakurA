@@ -6,8 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { analyzeSemanticReview } from "../src/review/semantic.js";
-import { runProjectChecks } from "../src/review/service.js";
+import { analyzeSemanticReview } from "../src/sakura/features/review/semantic.js";
+import { runProjectChecks } from "../src/sakura/features/review/service.js";
 
 const execFile = promisify(execFileCallback);
 

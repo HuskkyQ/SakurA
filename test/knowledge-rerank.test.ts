@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { rerankKnowledgeResults } from "../src/knowledge/rerank.js";
+import { rerankKnowledgeResults } from "../src/sakura/features/knowledge/rerank.js";
 
 test("local reranking prefers diverse sources over near-duplicate chunks", () => {
   const reranked = rerankKnowledgeResults([

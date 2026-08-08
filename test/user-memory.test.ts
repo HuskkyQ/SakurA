@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { UserMemoryStore } from "../src/memory/store.js";
-import { registerUserMemoryTools } from "../src/memory/tool.js";
+import { UserMemoryStore } from "../src/sakura/features/memory/store.js";
+import { registerUserMemoryTools } from "../src/sakura/features/memory/tool.js";
+import { createPiToolContext, createPiToolHarness, toolText } from "./helpers/pi-tool-host.js";
 
 const NOW = new Date("2026-08-05T00:00:00.000Z");
 
@@ -63,23 +64,19 @@ test("filters expired user memories and rejects tampered records", async () => {
 
 test("user memory tools expose read access and require explicit confirmation for writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-user-memory-tools-"));
-  const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }>();
+  const { tools, registry } = createPiToolHarness();
 
   try {
-    registerUserMemoryTools({
-      registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }) {
-        registered.set(tool.name, tool);
-      },
-    } as never, join(root, "agent"));
-    assert.deepEqual([...registered.keys()].sort(), ["user_memory_delete", "user_memory_save", "user_memory_search", "user_memory_status"]);
-    const saveTool = registered.get("user_memory_save");
+    registerUserMemoryTools(registry, join(root, "agent"));
+    assert.deepEqual([...tools.keys()].sort(), ["user_memory_delete", "user_memory_save", "user_memory_search", "user_memory_status"]);
+    const saveTool = tools.get("user_memory_save");
     assert.ok(saveTool);
     await assert.rejects(
-      saveTool.execute(undefined as never, { title: "x", content: "y", confirmed: false } as never),
+      saveTool.execute("save", { title: "x", content: "y", confirmed: false }, undefined, undefined, createPiToolContext()),
       /confirmed|确认/u,
     );
-    const saved = await saveTool.execute(undefined as never, { title: "x", content: "y", confirmed: true } as never);
-    assert.match(saved.content[0]?.text ?? "", /用户记忆/u);
+    const saved = await saveTool.execute("save", { title: "x", content: "y", confirmed: true }, undefined, undefined, createPiToolContext());
+    assert.match(toolText(saved), /用户记忆/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

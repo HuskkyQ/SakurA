@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createSakuraRuntime } from "../src/runtime/create-runtime.js";
-import { SAKURA_SYSTEM_PROMPT } from "../src/runtime/system-prompt.js";
-import { TaskCoordinator } from "../src/workflow/coordinator.js";
+import { createSakuraRuntime } from "../src/pi/runtime.js";
+import { SAKURA_SYSTEM_PROMPT } from "../src/sakura/runtime/system-prompt.js";
+import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
 
 test("system prompt requires safe project intake and current requirement confirmation", () => {
   assert.match(SAKURA_SYSTEM_PROMPT, /inspect_project.*inspect_symbols.*TypeScript.*JavaScript.*相对导入.*调用关系/u);
@@ -176,11 +176,61 @@ test("runtime loads skills from Sakura and the shared ~/.agents/skills directory
     const skills = runtime.services.resourceLoader.getSkills();
     assert.deepEqual(skills.diagnostics, []);
     assert.deepEqual(skills.skills.map((skill) => skill.name).sort(), ["demo-skill", "shared-skill"]);
-    assert.ok(skills.skills.find((skill) => skill.name === "demo-skill")?.filePath.startsWith(join(agentDir, "skills")));
+    assert.ok(skills.skills.every((skill) => skill.filePath.startsWith(join(agentDir, ".skills-index"))));
+    assert.equal(skills.skills.find((skill) => skill.name === "demo-skill")?.description, "A Sakura test skill.");
   } finally {
     await runtime?.dispose();
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("runtime refreshes changed skills after startup without a manual reload", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-runtime-skill-refresh-"));
+  const workspace = join(root, "workspace");
+  const agentDir = join(root, "agent");
+  const home = join(root, "home");
+  const skillPath = join(home, ".agents", "skills", "demo-skill", "SKILL.md");
+  const originalHome = process.env.HOME;
+  const originalOffline = process.env.PI_OFFLINE;
+  let runtime: Awaited<ReturnType<typeof createSakuraRuntime>> | undefined;
+
+  try {
+    await mkdir(workspace, { recursive: true });
+    await mkdir(join(home, ".agents", "skills", "demo-skill"), { recursive: true });
+    await writeFile(skillPath, [
+      "---",
+      "name: demo-skill",
+      "description: Original description.",
+      "---",
+      "# Demo skill",
+      "",
+    ].join("\n"));
+    process.env.HOME = home;
+    process.env.PI_OFFLINE = "1";
+
+    const coordinator = await TaskCoordinator.load(workspace);
+    runtime = await createSakuraRuntime(workspace, coordinator, agentDir);
+    await writeFile(skillPath, [
+      "---",
+      "name: demo-skill",
+      "description: Updated description.",
+      "---",
+      "# Demo skill",
+      "",
+    ].join("\n"));
+    await utimes(skillPath, new Date(), new Date(Date.now() + 2_000));
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+
+    const refreshed = runtime.services.resourceLoader.getSkills().skills.find((skill) => skill.name === "demo-skill");
+    assert.equal(refreshed?.description, "Updated description.");
+  } finally {
+    await runtime?.dispose();
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalOffline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = originalOffline;
     await rm(root, { recursive: true, force: true });
   }
 });

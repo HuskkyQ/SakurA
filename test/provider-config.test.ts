@@ -9,8 +9,8 @@ import {
   migrateSakuraProviderConfig,
   renderSakuraProviderConfigReport,
   validateSakuraProviderConfig,
-} from "../src/runtime/provider-config.js";
-import { createSakuraExtension } from "../src/workflow/extension.js";
+} from "../src/sakura/runtime/provider-config.js";
+import { createSakuraExtension } from "../src/pi/compatibility.js";
 
 test("validates Sakura models.json without exposing provider secrets", () => {
   const result = validateSakuraProviderConfig({

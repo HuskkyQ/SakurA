@@ -69,6 +69,19 @@ command -v sakura
 
 `sakura` 和 `skr` 是同一个入口的两个别名。Sakura 启动后会把当前工作目录作为工作区，所有文件分析和修改都限制在该工作区范围内。
 
+### 更新 Pi 依赖
+
+在 Sakura 源码目录执行：
+
+```bash
+sakura updatepi
+# 或
+skr updatepi
+```
+
+该命令会把 `pi-coding-agent`、`pi-ai` 和 `pi-tui` 更新到各自的最新稳定版本，随后自动运行类型检查、构建和完整测试。
+为避免误改全局 npm 安装目录，命令要求 Sakura 使用带 `pnpm-lock.yaml` 的源码工作副本；从 npm 全局安装的 Sakura 不直接执行依赖更新。
+
 ## 第一次启动与配置隔离
 
 Sakura 默认使用自己的目录：
@@ -128,22 +141,31 @@ Sakura 同时加载：
 
 同名 Skill 以 Sakura 专属目录中的版本为准。首次启动会将 Pi 的 Skills 复制到 Sakura 专属目录；符号链接不会被复制。项目自身的扩展、Prompt、主题和上下文文件不会被隐式加载，以避免不可信仓库改变 Sakura 的工作流。
 
+启动时不会把两个完整 Skills 目录交给 Pi 递归扫描，而是使用 `~/.sakura/agent/skills-index.json`
+和 `~/.sakura/agent/.skills-index/` 中的轻量缓存索引，只读取已知 Skill 的展示元数据。进入界面后
+Sakura 才会检查已记录的 Skill 文件；只有发现新增、删除或修改时才重建索引并刷新当前会话。
+
 ## 代码结构
 
 ```text
-src/main.ts       CLI 入口，只负责参数、工作区和启动
-src/pi/           Pi SDK 适配层：工具、命令和 Agent Loop 生命周期
-src/runtime/      Sakura 配置、Provider、模型路由和 Session Runtime
-src/workflow/     需求、任务计划、状态持久化和安全策略
-src/review/       Diff、语义影响分析、回归检查和 Review
-src/git/          受控 Git 准备、提交、推送、PR 和回滚
-src/network/      Tavily 搜索和公开 URL 抓取
-src/knowledge/    本地 RAG 索引、Embedding 和重排
-src/memory/       项目记忆和用户记忆
-src/session/      当前工作区会话查询
+src/main.ts                       稳定的 CLI 转发入口
+src/pi/                           Pi SDK、Runtime、TUI 和命令适配层
+src/sakura/core/ports/             Sakura 宿主无关端口
+src/sakura/runtime/                Sakura 配置、Provider 校验和系统提示
+src/sakura/workflow/               需求、任务计划、状态持久化和安全策略
+src/sakura/features/project-analysis/  项目扫描、符号和依赖分析
+src/sakura/features/requirements/      需求模型、渲染和确认
+src/sakura/features/review/            Diff、影响分析和回归检查
+src/sakura/features/git/               受控 Git 准备、提交、推送、PR 和回滚
+src/sakura/features/network/           Tavily 搜索和公开 URL 抓取
+src/sakura/features/knowledge/         本地 RAG 索引、Embedding 和重排
+src/sakura/features/memory/            项目记忆和用户记忆
+src/sakura/features/session/            当前工作区会话查询
 ```
 
-详细启动链路、依赖方向和配置/状态边界见 [`docs/architecture/sakura-architecture.md`](docs/architecture/sakura-architecture.md)。
+能力目录中的工具只依赖 `src/sakura/core/ports/`，由 `src/pi/tool-adapter.ts` 转换为 Pi 工具；因此未来可以替换
+Agent Host 或 TUI，而不改动需求、Review、Git、RAG 等领域代码。详细启动链路、依赖方向和当前尚未解耦的
+Pi 部分见 [`docs/architecture/sakura-architecture.md`](docs/architecture/sakura-architecture.md)。
 
 ## 基本使用方式
 
@@ -362,17 +384,13 @@ Sakura 会给配置和记忆目录设置较严格的权限，并对写入内容�
 sakura/
 ├── bin/sakura.js                 # npm 全局命令入口
 ├── src/
-│   ├── main.ts                   # 启动、配置初始化和 Pi 运行时接入
-│   ├── runtime/                  # Sakura 配置、模型、路由、系统提示和用量
-│   ├── workflow/                 # Agent Loop、确认门禁、计划、主题和状态协调
-│   ├── project-analysis/         # 项目扫描和符号分析
-│   ├── requirements/             # 需求模型、渲染和确认
-│   ├── review/                   # Diff Review、影响分析和回归检查
-│   ├── git/                      # 受控 Git 工作区和交付
-│   ├── knowledge/                # 本地索引、Embedding 和重排
-│   ├── memory/                   # 项目记忆和用户记忆
-│   ├── session/                  # 会话搜索和时间线回读
-│   └── network/                  # Tavily 搜索和公开 URL 抓取
+│   ├── main.ts                   # 稳定的 CLI 转发入口
+│   ├── pi/                       # Pi SDK、Runtime、TUI 和命令适配层
+│   └── sakura/                   # Sakura 宿主无关业务层
+│       ├── core/ports/           # 工具和宿主能力契约
+│       ├── runtime/              # 配置、Provider 校验和系统提示
+│       ├── workflow/             # Agent Loop 门禁、计划和状态协调
+│       └── features/             # 项目分析、需求、Review、Git、RAG、记忆、会话和联网
 ├── themes/                       # 20 套 Sakura CLI 主题
 ├── test/                         # TypeScript 自动化测试
 ├── docs/                         # 能力路线、设计规格和主题预览

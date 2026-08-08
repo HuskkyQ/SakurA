@@ -1,15 +1,15 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { renderRequirements } from "../requirements/render.js";
-import { renderSakuraSessionHistory, renderSakuraSessionTimeline } from "../session/history.js";
-import { listSakuraModelOptions, modelReference, selectSakuraModel } from "../runtime/model-config.js";
-import { formatSakuraUsage } from "../runtime/usage.js";
-import { renderSakuraProviderConfigReport } from "../runtime/provider-config.js";
-import { renderTaskPlan } from "../workflow/plan/index.js";
-import { renderTraceEvents, renderTraceSummary } from "../workflow/trace.js";
-import { sanitizeText } from "../workflow/state/index.js";
-import { SakuraThemeSelector } from "../workflow/theme-selector.js";
-import type { SakuraModelRoutingController, SakuraRoutingStrategy, SakuraTaskKind } from "../runtime/model-routing.js";
+import { renderRequirements } from "../sakura/features/requirements/render.js";
+import { renderSakuraSessionHistory, renderSakuraSessionTimeline } from "../sakura/features/session/history.js";
+import { listSakuraModelOptions, modelReference, selectSakuraModel } from "./model-config.js";
+import { formatSakuraUsage } from "./usage.js";
+import { renderSakuraProviderConfigReport } from "../sakura/runtime/provider-config.js";
+import { renderTaskPlan } from "../sakura/workflow/plan/index.js";
+import { renderTraceEvents, renderTraceSummary } from "../sakura/workflow/trace.js";
+import { sanitizeText } from "../sakura/workflow/state/index.js";
+import { SakuraThemeSelector } from "./theme-selector.js";
+import type { SakuraModelRoutingController, SakuraRoutingStrategy, SakuraTaskKind } from "./model-routing.js";
 import type { SakuraPiExtensionContext } from "./types.js";
 
 const SAKURA_THEME_NAMES = ["Sakura Blossom", "Ink & Wash", "Midnight Terminal", "Cobalt Grid", "Copper Workshop", "Paper Library", "Moss Garden", "Neon Arcade", "Desert Dusk", "Arctic Glass", "Mono Brutalist", "Vintage Cassette", "Lunar Violet", "Oceanic", "Bauhaus Signal", "Soft Lavender", "Campfire CLI", "Solarized Lab", "Rose Noir", "Celadon Zen"];
