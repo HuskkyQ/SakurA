@@ -20,7 +20,7 @@ import {
 import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan/index.js";
 import { collectReviewSnapshot } from "../features/review/service.js";
 import type { CheckRunResult } from "../features/review/service.js";
-import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, QualityCheckReport, QualityState, RequirementDraft, ReviewEvidence, ReviewReport, ReviewRequirementCoverage, ReviewTestGap, TaskPlan, TaskState } from "./types.js";
+import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, MultiAgentLease, QualityCheckReport, QualityState, RequirementDraft, ReviewEvidence, ReviewReport, ReviewRequirementCoverage, ReviewTestGap, TaskPlan, TaskState } from "./types.js";
 
 const MUTATION_IN_FLIGHT_REASON = "Mutation completion is not durably confirmed; verify the change and resubmit requirements to recover before further mutations";
 const GIT_PREPARATION_IN_FLIGHT_REASON = "Git workspace preparation is in progress; verify the repository state before allowing mutations";
@@ -48,6 +48,7 @@ export class TaskCoordinator {
 
   canMutate(): boolean {
     return this.state.stage === "implementing"
+      && this.state.multiAgentLease === undefined
       && this.state.plan !== undefined
       && this.state.git?.status === "prepared"
       && (this.state.git.delivery === undefined || (this.state.git.delivery.status === "ready" && this.state.git.delivery.inFlight === undefined))
@@ -56,8 +57,62 @@ export class TaskCoordinator {
 
   canUpdatePlan(): boolean {
     return this.state.stage === "implementing"
+      && this.state.multiAgentLease === undefined
       && this.state.plan !== undefined
       && this.state.quality?.approval !== "required";
+  }
+
+  async acquireMultiAgentLease(batchId: string, ownerId: string, taskIds: string[]): Promise<MultiAgentLease> {
+    return this.enqueue(async () => {
+      if (this.state.multiAgentLease !== undefined) throw new Error(`Multi-agent batch is already active: ${this.state.multiAgentLease.batchId}`);
+      if (this.state.stage === "completed" || this.state.stage === "blocked") throw new Error("Inactive or blocked tasks cannot acquire a multi-agent lease");
+      const normalizedTaskIds = [...new Set(taskIds.map((taskId) => sanitizeText(taskId.trim())).filter(Boolean))];
+      if (!batchId.trim() || !ownerId.trim() || normalizedTaskIds.length !== taskIds.length || normalizedTaskIds.length === 0) {
+        throw new Error("Multi-agent lease requires a batch, owner, and unique task IDs");
+      }
+      const lease: MultiAgentLease = {
+        version: 1,
+        batchId: sanitizeText(batchId.trim()),
+        ownerId: sanitizeText(ownerId.trim()),
+        taskIds: normalizedTaskIds,
+        status: "active",
+        acquiredAt: new Date().toISOString(),
+      };
+      await this.persist({ ...this.state, multiAgentLease: lease, updatedAt: new Date().toISOString() });
+      return structuredClone(lease);
+    });
+  }
+
+  async releaseMultiAgentLease(batchId: string, ownerId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const lease = this.state.multiAgentLease;
+      if (!lease || lease.status !== "active") throw new Error("No matching active multi-agent lease");
+      if (lease.batchId !== batchId || lease.ownerId !== ownerId) throw new Error("No matching active multi-agent lease");
+      const nextState = { ...this.state, updatedAt: new Date().toISOString() };
+      delete nextState.multiAgentLease;
+      await this.persist(nextState);
+    });
+  }
+
+  async markMultiAgentLeaseStale(): Promise<MultiAgentLease | undefined> {
+    return this.enqueue(async () => {
+      const lease = this.state.multiAgentLease;
+      if (!lease) return undefined;
+      if (lease.status === "stale") return structuredClone(lease);
+      const stale: MultiAgentLease = { ...lease, status: "stale", staleAt: new Date().toISOString() };
+      await this.persist({ ...this.state, multiAgentLease: stale, updatedAt: new Date().toISOString() });
+      return structuredClone(stale);
+    });
+  }
+
+  async recoverMultiAgentLease(batchId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const lease = this.state.multiAgentLease;
+      if (!lease || lease.status !== "stale" || lease.batchId !== batchId) throw new Error("No matching stale multi-agent lease");
+      const nextState = { ...this.state, updatedAt: new Date().toISOString() };
+      delete nextState.multiAgentLease;
+      await this.persist(nextState);
+    });
   }
 
   async refresh(): Promise<void> {

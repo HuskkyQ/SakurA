@@ -11,10 +11,12 @@ import { sanitizeText } from "../sakura/workflow/state/index.js";
 import { SakuraThemeSelector } from "./theme-selector.js";
 import type { SakuraModelRoutingController, SakuraRoutingStrategy, SakuraTaskKind } from "./model-routing.js";
 import type { SakuraPiExtensionContext } from "./types.js";
+import { registerMultiAgentCommands } from "./multi-agent-commands.js";
 
 const SAKURA_THEME_NAMES = ["Sakura Blossom", "Ink & Wash", "Midnight Terminal", "Cobalt Grid", "Copper Workshop", "Paper Library", "Moss Garden", "Neon Arcade", "Desert Dusk", "Arctic Glass", "Mono Brutalist", "Vintage Cassette", "Lunar Violet", "Oceanic", "Bauhaus Signal", "Soft Lavender", "Campfire CLI", "Solarized Lab", "Rose Noir", "Celadon Zen"];
 
 export function registerSakuraCommands(pi: ExtensionAPI, context: SakuraPiExtensionContext): void {
+    registerMultiAgentCommands(pi, context);
     pi.registerCommand("sakura-status", {
       description: "Show the current Sakura workflow status",
       handler: async (_args, ctx) => {
@@ -171,13 +173,21 @@ export function registerSakuraCommands(pi: ExtensionAPI, context: SakuraPiExtens
       pi.registerCommand("sakura-cancel", {
         description: "Cancel an active Sakura task and persist the cancellation",
         handler: async (args, ctx) => {
+          let childCancelled = false;
+          let childCancellationError: unknown;
           try {
+            try {
+              childCancelled = await context.multiAgent?.cancelActiveBatch("用户取消任务") ?? false;
+            } catch (error) {
+              childCancellationError = error;
+              ctx.ui.notify(`子 Agent 批次取消失败：${sanitizeText(error instanceof Error ? error.message : String(error))}`, "error");
+            }
             const requestedId = args.trim();
             const run = requestedId
               ? await context.options.traceStore!.load(context.workspacePath, requestedId)
               : context.state.activeTrace;
             if (!run) {
-              ctx.ui.notify("没有找到可取消的 Sakura 任务。", "info");
+              ctx.ui.notify(childCancelled ? "子 Agent 批次已取消。" : "没有找到可取消的 Sakura 任务。", childCancellationError ? "warning" : "info");
               return;
             }
             if (["completed", "cancelled"].includes(run.summary.status)) {
@@ -186,7 +196,7 @@ export function registerSakuraCommands(pi: ExtensionAPI, context: SakuraPiExtens
             }
             await run.cancel("用户取消任务");
             if (run.summary.runId === context.state.activeTrace?.summary.runId && !ctx.isIdle()) ctx.abort();
-            ctx.ui.notify(`Sakura 任务已取消：${run.summary.runId}`, "info");
+            ctx.ui.notify(`Sakura 任务已取消：${run.summary.runId}${childCancellationError ? "；子 Agent lease 仍保持冻结，请检查后恢复" : ""}`, childCancellationError ? "warning" : "info");
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             ctx.ui.notify(`Sakura 任务取消失败：${sanitizeText(message)}`, "error");

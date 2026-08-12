@@ -254,6 +254,16 @@ export interface QualityState {
   updatedAt: string;
 }
 
+export interface MultiAgentLease {
+  version: 1;
+  batchId: string;
+  ownerId: string;
+  taskIds: string[];
+  status: "active" | "stale";
+  acquiredAt: string;
+  staleAt?: string;
+}
+
 export interface TaskState {
   version: 1;
   workspace: string;
@@ -266,6 +276,7 @@ export interface TaskState {
   plan?: TaskPlan;
   quality?: QualityState;
   git?: GitPreparationState;
+  multiAgentLease?: MultiAgentLease;
   inFlightMutation?: InFlightMutation;
   blockedReason?: string;
   updatedAt: string;

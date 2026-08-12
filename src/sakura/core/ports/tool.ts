@@ -38,6 +38,12 @@ export interface SakuraToolExecutionContext {
   readonly signal?: AbortSignal;
   readonly ui: SakuraToolUiPort;
   readonly embeddings: SakuraToolEmbeddingPort;
+  readonly model: {
+    current: string | undefined;
+    thinking: string | undefined;
+    available: string[];
+  };
+  update<TDetails>(partial: SakuraToolResult<TDetails>): void;
 }
 
 export interface SakuraToolExecutionInput<TParameters> {

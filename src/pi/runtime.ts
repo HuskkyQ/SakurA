@@ -27,6 +27,10 @@ import { resolveSakuraAgentDir } from "../sakura/runtime/config.js";
 import { prepareSakuraSkillPaths } from "../sakura/runtime/skills.js";
 import type { SakuraUsageController } from "./usage.js";
 import { TraceStore } from "../sakura/workflow/trace.js";
+import { createMultiAgentConfigController, loadMultiAgentConfig } from "../sakura/features/multi-agent/config.js";
+import { MultiAgentCoordinator } from "../sakura/features/multi-agent/coordinator.js";
+import { JsonlMultiAgentTraceStore } from "../sakura/features/multi-agent/trace.js";
+import { PiSubagentRunner } from "./multi-agent-session.js";
 
 const ACTIVE_TOOLS = [
   "read",
@@ -51,6 +55,7 @@ const ACTIVE_TOOLS = [
   "user_memory_delete",
   "session_search",
   "session_read",
+  "subagents",
   "submit_requirements",
   "suggest_plan",
   "submit_plan",
@@ -73,7 +78,7 @@ const ACTIVE_TOOLS = [
 ];
 
 const SAKURA_EXTENSION_PATH = "<inline:sakura-workflow>";
-const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "git_commit", "git_commit_preview", "git_create_pr", "git_merge_pr", "git_push", "git_rollback", "git_status", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "memory_save", "memory_delete", "user_memory_search", "user_memory_status", "user_memory_save", "user_memory_delete", "session_search", "session_read", "prepare_git_workspace", "review_changes", "run_checks", "suggest_plan", "submit_plan", "submit_requirements", "submit_review", "task_readiness", "trace_requirements", "update_plan", "web_search"]);
+const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "git_commit", "git_commit_preview", "git_create_pr", "git_merge_pr", "git_push", "git_rollback", "git_status", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "memory_save", "memory_delete", "user_memory_search", "user_memory_status", "user_memory_save", "user_memory_delete", "session_search", "session_read", "subagents", "prepare_git_workspace", "review_changes", "run_checks", "suggest_plan", "submit_plan", "submit_requirements", "submit_review", "task_readiness", "trace_requirements", "update_plan", "web_search"]);
 const SAKURA_THEMES_PATH = fileURLToPath(new URL("../../themes", import.meta.url));
 
 export async function createSakuraRuntime(
@@ -84,6 +89,15 @@ export async function createSakuraRuntime(
   const workspacePath = await canonicalWorkspace(workspace);
   const sakuraAgentDir = resolve(agentDir);
   await mkdir(join(sakuraAgentDir, "skills"), { recursive: true, mode: 0o700 });
+  await coordinator.markMultiAgentLeaseStale();
+  const multiAgentConfig = createMultiAgentConfigController(sakuraAgentDir, await loadMultiAgentConfig(sakuraAgentDir));
+  const multiAgent = new MultiAgentCoordinator({
+    workspace: workspacePath,
+    lease: coordinator,
+    config: multiAgentConfig,
+    runner: new PiSubagentRunner({ workspace: workspacePath, agentDir: sakuraAgentDir, knowledgeStoreDir: sakuraAgentDir }),
+    traceStore: new JsonlMultiAgentTraceStore(sakuraAgentDir),
+  });
 
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({
     cwd,
@@ -146,6 +160,8 @@ export async function createSakuraRuntime(
         knowledgeStoreDir: agentDir,
         networkAgentDir: agentDir,
         traceStore: new TraceStore(join(agentDir, "runs")),
+        multiAgent,
+        multiAgentConfig,
       }),
     };
     const skillSources = [join(agentDir, "skills"), join(homedir(), ".agents", "skills")];

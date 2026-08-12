@@ -13,16 +13,19 @@ import { registerRequirementsTool } from "../sakura/features/requirements/tool.j
 import { registerReviewTools } from "../sakura/features/review/tool.js";
 import { registerSessionReadTool, registerSessionSearchTool } from "../sakura/features/session/tool.js";
 import { registerGitTools } from "../sakura/features/git/tool.js";
+import { registerMultiAgentTool } from "../sakura/features/multi-agent/tool.js";
 import { registerPlanTools } from "../sakura/workflow/plan-tool.js";
 import { registerTaskReadinessTool } from "../sakura/workflow/task-readiness-tool.js";
 import { registerTraceabilityTool } from "../sakura/workflow/traceability-tool.js";
 import { createPiToolRegistry } from "./tool-adapter.js";
+import { createMultiAgentRenderer } from "./multi-agent-render.js";
 import type { SakuraPiExtensionContext } from "./types.js";
 
 /** Register Sakura tools in the same stable order as the legacy extension. */
 export function registerSakuraTools(pi: ExtensionAPI, context: SakuraPiExtensionContext): void {
   const { workspacePath, coordinator, options } = context;
   const registry = createPiToolRegistry(pi, {
+    renderers: { subagents: createMultiAgentRenderer() },
     resolveEmbeddings: async (extensionContext) => {
       if (!options.knowledgeStoreDir) return undefined;
       return createConfiguredKnowledgeEmbeddingProvider(
@@ -42,6 +45,7 @@ export function registerSakuraTools(pi: ExtensionAPI, context: SakuraPiExtension
     registerProjectMemoryTools(registry, workspacePath, options.knowledgeStoreDir);
     registerUserMemoryTools(registry, options.knowledgeStoreDir);
   }
+  if (context.multiAgent) registerMultiAgentTool(registry, workspacePath, coordinator, context.multiAgent);
   registerRequirementsTool(registry, coordinator);
   registerPlanTools(registry, coordinator);
   registerTraceabilityTool(registry, coordinator);

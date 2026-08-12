@@ -41,6 +41,10 @@ function createContext(events: string[]): SakuraToolExecutionContext {
         };
       },
     },
+    model: { current: "fake/model", thinking: "low", available: ["fake/model"] },
+    update(partial) {
+      events.push(`update:${partial.content[0]?.type ?? "none"}`);
+    },
   };
 }
 
@@ -90,6 +94,8 @@ test("Pi adapter converts ExtensionContext into Sakura ports", async () => {
     },
   } as unknown as ExtensionAPI;
   const events: string[] = [];
+  const renderCall = () => ({}) as any;
+  const renderResult = () => ({}) as any;
   const registry = createPiToolRegistry(pi, {
     resolveEmbeddings: async () => ({
       model: "fake/embedding",
@@ -98,6 +104,7 @@ test("Pi adapter converts ExtensionContext into Sakura ports", async () => {
         return texts.map(() => [1, 0]);
       },
     }),
+    renderers: { adapter_probe: { renderCall, renderResult } },
   });
 
   registry.registerTool({
@@ -109,6 +116,7 @@ test("Pi adapter converts ExtensionContext into Sakura ports", async () => {
       context.ui.notify(`ui=${context.ui.hasUI}`, "info");
       const embedding = await context.embeddings.resolve();
       const vectors = embedding === undefined ? [] : await embedding.embed(["adapter"]);
+      context.update({ content: [{ type: "text", text: "partial" }], details: { partial: true } });
       return {
         content: [{ type: "text", text: `vectors=${vectors.length}` }],
         details: { vectors },
@@ -118,8 +126,13 @@ test("Pi adapter converts ExtensionContext into Sakura ports", async () => {
 
   assert.equal(registered.length, 1);
   assert.equal(registered[0]?.name, "adapter_probe");
+  assert.equal(registered[0]?.renderCall, renderCall);
+  assert.equal(registered[0]?.renderResult, renderResult);
   const context = {
     hasUI: true,
+    model: { provider: "fake", id: "model" },
+    thinkingLevel: "low",
+    modelRegistry: { getAvailable: () => [{ provider: "fake", id: "model" }] },
     ui: {
       notify(message: string, level: "info" | "warning" | "error") {
         events.push(`${level}:${message}`);
@@ -130,7 +143,9 @@ test("Pi adapter converts ExtensionContext into Sakura ports", async () => {
     },
   } as unknown as ExtensionContext;
 
-  const result = await registered[0]!.execute("call-2", {}, undefined, undefined, context);
+  const updates: unknown[] = [];
+  const result = await registered[0]!.execute("call-2", {}, undefined, (partial: unknown) => updates.push(partial), context);
   assert.equal(result.content[0]?.text, "vectors=1");
   assert.deepEqual(events, ["info:ui=true", "embedding:1"]);
+  assert.equal(updates.length, 1);
 });

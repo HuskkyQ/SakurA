@@ -9,6 +9,7 @@ import type {
 
 export interface PiToolAdapterOptions {
   resolveEmbeddings?: (context: ExtensionContext) => Promise<SakuraEmbeddingProvider | undefined>;
+  renderers?: Record<string, Pick<ToolDefinition<any, any>, "renderCall" | "renderResult">>;
 }
 
 export function createPiToolRegistry(
@@ -23,11 +24,12 @@ export function createPiToolRegistry(
         description: definition.description,
         parameters: definition.parameters,
         ...(definition.executionMode === undefined ? {} : { executionMode: definition.executionMode }),
+        ...(options.renderers?.[definition.name] ?? {}),
         async execute(
           toolCallId: string,
           params: TParameters,
           signal: AbortSignal | undefined,
-          _onUpdate: unknown,
+          onUpdate: ((partial: unknown) => void) | undefined,
           context: ExtensionContext,
         ) {
           return definition.execute({
@@ -39,6 +41,12 @@ export function createPiToolRegistry(
               embeddings: {
                 resolve: async () => options.resolveEmbeddings?.(context),
               },
+              model: {
+                current: context.model ? `${context.model.provider}/${context.model.id}` : undefined,
+                thinking: context.thinkingLevel,
+                available: context.modelRegistry?.getAvailable?.().map((model) => `${model.provider}/${model.id}`) ?? [],
+              },
+              update: (partial) => onUpdate?.(partial),
             },
           });
         },

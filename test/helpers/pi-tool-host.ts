@@ -25,6 +25,9 @@ export function createPiToolContext(options: {
 } = {}): ExtensionContext {
   return {
     hasUI: options.hasUI ?? false,
+    model: { provider: "fake", id: "model" },
+    thinkingLevel: "low",
+    modelRegistry: { getAvailable: () => [{ provider: "fake", id: "model" }] },
     ui: {
       notify: options.notify ?? (() => undefined),
       input: options.input ?? (async () => undefined),

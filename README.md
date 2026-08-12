@@ -11,7 +11,7 @@ Sakura 适合处理以下日常开发事务：
 - 在独立开发分支上完成 pull、commit、push，并通过单独确认门禁进入下一步。
 - 使用本地知识索引、项目记忆、用户记忆和当前工作区会话历史辅助工作。
 
-> 当前版本：`0.1.0`。Sakura 是本地 CLI，尚未提供 Web UI、IDE 插件、OS 级沙箱或多 Agent 实际并发执行。
+> 当前版本：`0.1.0`。Sakura 是本地 CLI，尚未提供 Web UI、IDE 插件或 OS 级沙箱。
 
 ## 快速开始
 
@@ -212,6 +212,27 @@ Agent 可以调用以下只读能力：
 
 索引和会话查询都限制在当前规范化工作区，并返回来源路径和行号。检索结果只是候选上下文，仍需回到当前源码验证。
 
+## Multi-Agent（第一版）
+
+Sakura 可以在一次主 Agent 工具调用中启动最多 6 个临时只读子任务，并以最多 3 路并发执行。固定角色为：
+
+- `Scout`：探索项目并收集证据。
+- `Planner`：需求确认后给出计划建议。
+- `Reviewer`：只审查启动时冻结的 Diff 快照。
+
+子 Agent 使用彼此隔离的内存会话，只能调用 `read`、`grep`、`find`、`ls`、`inspect_project`、`inspect_symbols`，以及已启用时的本地 `knowledge_search`。它们不能写文件、运行 Shell、联网、批准工作流或继续委派。主 Agent 是第一版中唯一的实现者和决策者；批次活动期间，主会话中的代码、计划、Review、Git 和记忆写入也会被 durable lease 冻结，直到所有子会话结束。
+
+自动调用使用 `subagents` 工具，依赖通过 `dependsOn` 构成 DAG。Pi TUI 在同一个工具块中流式更新所有任务行；`Ctrl+O` 展开模型、推理等级和用量，`Esc` 会取消活动批次。手动命令完成后以 `nextTurn` 消息写回当前会话，但不会自动触发主 Agent 回合：
+
+```text
+/subagent scout "定位认证入口"
+/subagent planner "给出实现步骤" --tier deep --model provider/model --thinking high
+```
+
+硬上限为：批次 300 秒；单结果 16 KiB；汇总结果 48 KiB；`light/standard/deep` 分别最多 4/8/12 回合、60/120/240 秒和 32k/96k/192k Token。子 Agent Token 计入 Provider 实际用量，但不会被并入主会话上下文；父会话只收到有大小上限的结构化摘要与证据。
+
+角色档位映射保存在 Sakura 私有目录的 `multi-agent.json`。`/sakura-agents status` 会显示活动批次和 lease；进程异常退出后，遗留的 active lease 会在下次启动标为 `stale`。为避免误解冻另一个批次，只能用 `/sakura-agents recover <完整 batchId>` 显式恢复，子任务不会自动重放。当前只集成 Pi TUI；Sakura OpenTUI 不在这个基线版本的范围内。
+
 ## 交互命令
 
 这些命令在 Sakura 会话中输入，命令名以 `/` 开头：
@@ -229,6 +250,8 @@ Agent 可以调用以下只读能力：
 | `/sakura-cancel [runId]` | 取消活动任务并持久化取消状态。 |
 | `/sakura-usage` | 查看本次会话的 Token、费用、消息、工具调用和上下文占用。 |
 | `/sakura-history` | 搜索当前工作区会话；使用 `/sakura-history read <sessionId>` 回读时间线。 |
+| `/subagent <role> <task> [overrides]` | 手动运行一个只读 `scout`、`planner` 或 `reviewer`。 |
+| `/sakura-agents status\|on\|off\|set\|clear\|recover` | 查看、开关和配置 Multi-Agent，或显式恢复 stale lease。 |
 
 主题包含 `Sakura Blossom`、`Ink & Wash`、`Midnight Terminal`、`Cobalt Grid`、`Solarized Lab` 等 20 套风格。预览文件见 [`docs/sakura-cli-theme-preview.html`](docs/sakura-cli-theme-preview.html) 和 [`docs/sakura-theme-gallery.html`](docs/sakura-theme-gallery.html)。
 
@@ -366,11 +389,13 @@ Git 工具包括：`prepare_git_workspace`、`git_status`、`git_commit_preview`
 │   ├── settings.json             # 主题、当前模型等设置
 │   ├── network.json              # Sakura 联网工具凭据（私有）
 │   ├── routing.json              # 自动路由策略
+│   ├── multi-agent.json          # 子 Agent 角色、模型和推理等级映射
 │   ├── knowledge.json            # 可选 Embedding 配置
 │   ├── skills/                   # Sakura 专属 Skills
 │   ├── knowledge/                # 项目知识索引和向量
 │   ├── memory/                   # 项目/用户记忆
 │   ├── runs/                     # 脱敏 Trace、任务摘要和检查点
+│   ├── multi-agent-runs/         # 按工作区隔离的子批次 JSONL Trace
 │   └── sessions/                 # 按工作区隔离的会话
 └── tasks/
     └── <workspace-hash>.json     # 需求、计划、Review、Git 状态
@@ -425,10 +450,11 @@ git diff --check    # 检查空白和冲突标记
 - 只读联网搜索、公开 URL 抓取、项目知识索引、项目记忆、用户记忆和会话历史。
 - 开发分支、pull、commit、push、PR、合并和回滚的确认门禁。
 - 20 套 CLI 主题，以及共享 Skills 和 Sakura 专属 Skills 隔离加载。
+- 固定 Scout/Planner/Reviewer 的只读 Multi-Agent DAG、并发调度、Pi TUI 流式状态和 durable mutation lease。
 
 仍在路线图中的主要能力：
 
-- 多 Agent / Subagent 实际协作和真正的并行子任务执行。
+- Implementer 子 Agent、可写工作树隔离与 Sakura OpenTUI 的 Multi-Agent 展示。
 - LSP、动态调用链、类型系统级 AST 语义 Review 和更精确的失败归因。
 - Provider 交互式编辑、JSONC 完整兼容、费用预算、延迟和成功率指标。
 - 完整会话语义检索、自动记忆抽取、独立向量数据库和远程重排。

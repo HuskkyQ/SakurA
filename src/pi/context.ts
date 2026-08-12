@@ -36,6 +36,7 @@ export function createSakuraPiContext(
     coordinator,
     options,
     gitService: options.gitService ?? new GitService(workspacePath),
+    multiAgent: options.multiAgent,
     loopGuard: new LoopGuard(loopLimits),
     loopLimits,
     state,

@@ -34,6 +34,9 @@ src/
 │   ├── usage.ts                    # Pi SessionStats 适配
 │   ├── pi-update.ts                # Pi 依赖更新和源码目录校验
 │   ├── tool-adapter.ts             # Sakura Tool Port → Pi ToolDefinition
+│   ├── multi-agent-session.ts       # 临时只读 Pi 子会话
+│   ├── multi-agent-render.ts        # Pi TUI 子任务流式渲染
+│   ├── multi-agent-commands.ts      # 手动运行与配置命令
 │   ├── theme-selector.ts           # Pi TUI 主题选择器
 │   ├── register-tools.ts           # 工具注册
 │   ├── register-commands.ts        # 命令注册
@@ -50,6 +53,7 @@ src/
 │       ├── knowledge/              # 本地 RAG 索引、Embedding 和重排
 │       ├── memory/                 # 项目记忆和用户记忆
 │       ├── session/                # 当前工作区会话查询
+│       ├── multi-agent/            # 任务图、调度、选择、lease 协调和 Trace
 │       └── project-analysis/       # 项目树、符号和依赖分析
 └── version.ts                      # 版本信息
 ```
@@ -91,6 +95,26 @@ Sakura 自有的执行上下文；因此同一组能力工具可以由另一个�
 - 项目任务状态由 `TaskStore` 写入 `~/.sakura/tasks`，使用文件锁、临时文件和 CAS 保护并发更新。
 - 任务 Trace 写入 Sakura 目录的 `runs/`，事件和检查点脱敏后保存为私有 JSONL/JSON 文件。
 - 知识索引写入 Sakura 目录的 `knowledge/`，按规范化工作区隔离。
+- Multi-Agent 配置写入 `multi-agent.json`；子批次 Trace 写入 `multi-agent-runs/<workspace-hash>/`，不保存子会话消息或隐藏推理。
+
+## Multi-Agent 边界
+
+`sakura/features/multi-agent/` 定义宿主无关的任务 DAG、固定角色、难度分级、模型选择、结构化结果、并发调度和 durable lease。`pi/multi-agent-session.ts` 才负责创建临时 Pi `AgentSession`，并强制关闭外部 Extensions、Skills、提示模板和项目上下文加载，只注册固定的只读工具。
+
+```text
+主 AgentSession
+  └─ subagents（一个父工具调用）
+       └─ MultiAgentCoordinator
+            ├─ 获取 TaskState mutation lease
+            ├─ 最多三路调度临时 Scout / Planner / Reviewer Session
+            ├─ 通过事件更新同一个 Pi TUI 工具块
+            ├─ 返回一个受限的结构化 Tool Result
+            └─ 所有子会话 settle 后释放 lease
+```
+
+主会话和子会话不共享消息数组。父到子只传 Task Envelope、固定角色提示、不可变 Diff（Reviewer）和依赖任务的结构化摘要；子到父只传 schema 校验、路径约束、脱敏和字节限制后的结果。Planner 必须在需求确认后运行，Reviewer 必须拿到 Diff 快照。子 Agent 无 Shell、网络、写工具、工作流批准和递归委派能力；第一版没有 Implementer 子 Agent。
+
+模型与推理等级按“用户手动覆盖 → 角色档位配置 → 自动难度 → 主模型回退”的确定性顺序选择。硬上限为 6 个任务、3 路并发和 300 秒批次时间。崩溃后 active lease 在启动时转为 stale，必须使用完整 batch ID 显式恢复，避免错误解除其他运行的写冻结。
 
 ## 可插拔边界
 

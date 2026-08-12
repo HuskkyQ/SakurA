@@ -12,6 +12,7 @@ import type {
   GitPullRequestState,
   GitPreparationState,
   InFlightMutation,
+  MultiAgentLease,
   QualityCheckReport,
   QualityState,
   RequirementDraft,
@@ -75,6 +76,9 @@ export function sanitizeTaskState(state: TaskState): TaskState {
   }
   if (state.inFlightMutation !== undefined) {
     sanitized.inFlightMutation = structuredClone(state.inFlightMutation);
+  }
+  if (state.multiAgentLease !== undefined) {
+    sanitized.multiAgentLease = sanitizeMultiAgentLease(state.multiAgentLease);
   }
   return sanitized;
 }
@@ -160,7 +164,7 @@ function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoEx
 
 export function isTaskState(value: unknown): value is TaskState {
   if (!isRecord(value)
-    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "plan", "quality", "git", "inFlightMutation", "blockedReason", "updatedAt"])
+    || !hasOnlyKeys(value, ["version", "workspace", "stage", "requirementRevision", "requirements", "requirementsHash", "confirmedRequirementIds", "changedFiles", "plan", "quality", "git", "multiAgentLease", "inFlightMutation", "blockedReason", "updatedAt"])
     || value.version !== 1
     || typeof value.workspace !== "string"
     || !isWorkflowStage(value.stage)
@@ -174,6 +178,7 @@ export function isTaskState(value: unknown): value is TaskState {
     || (hasOwn(value, "plan") && value.stage !== "implementing" && value.stage !== "blocked" && value.stage !== "completed")
     || (hasOwn(value, "quality") && (!hasOwn(value, "plan") || !isRequirementDraft(value.requirements) || !isQualityState(value.quality, value.requirementRevision)))
     || (hasOwn(value, "git") && (!hasOwn(value, "plan") || !isRequirementDraft(value.requirements) || !isGitPreparationState(value.git, value.requirementRevision)))
+    || (hasOwn(value, "multiAgentLease") && !isMultiAgentLease(value.multiAgentLease))
     || (hasOwn(value, "inFlightMutation") && !isInFlightMutation(value.inFlightMutation))
     || (hasOwn(value, "inFlightMutation") && value.stage !== "blocked")
     || (hasOwn(value, "blockedReason") && typeof value.blockedReason !== "string")) {
@@ -214,6 +219,33 @@ export function isTaskState(value: unknown): value is TaskState {
     && isStringArray(confirmedRequirementIds)
     && requirements.questions.length === 0
     && hasExactRequirementIds(requirements.items, confirmedRequirementIds);
+}
+
+function sanitizeMultiAgentLease(lease: MultiAgentLease): MultiAgentLease {
+  if (!isMultiAgentLease(lease)) throw new Error("Invalid multi-agent lease");
+  return {
+    version: 1,
+    batchId: sanitizeText(lease.batchId),
+    ownerId: sanitizeText(lease.ownerId),
+    taskIds: lease.taskIds.map(sanitizeText),
+    status: lease.status,
+    acquiredAt: sanitizeText(lease.acquiredAt),
+    ...(lease.staleAt === undefined ? {} : { staleAt: sanitizeText(lease.staleAt) }),
+  };
+}
+
+function isMultiAgentLease(value: unknown): value is MultiAgentLease {
+  if (!isRecord(value)
+    || !hasOnlyKeys(value, ["version", "batchId", "ownerId", "taskIds", "status", "acquiredAt", "staleAt"])
+    || value.version !== 1
+    || typeof value.batchId !== "string" || !value.batchId.trim() || value.batchId !== sanitizeText(value.batchId)
+    || typeof value.ownerId !== "string" || !value.ownerId.trim() || value.ownerId !== sanitizeText(value.ownerId)
+    || !isStringArray(value.taskIds) || value.taskIds.length < 1 || new Set(value.taskIds).size !== value.taskIds.length
+    || value.taskIds.some((taskId) => !taskId.trim() || taskId !== sanitizeText(taskId))
+    || (value.status !== "active" && value.status !== "stale")
+    || typeof value.acquiredAt !== "string" || !value.acquiredAt.trim()
+    || (value.staleAt !== undefined && typeof value.staleAt !== "string")) return false;
+  return value.status === "stale" ? typeof value.staleAt === "string" && value.staleAt.length > 0 : value.staleAt === undefined;
 }
 
 function assertValidQualityState(value: unknown, _requirements: RequirementDraft | undefined, requirementRevision: number): asserts value is QualityState {

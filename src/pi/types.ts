@@ -9,6 +9,8 @@ import type { SakuraSessionHistoryController } from "../sakura/features/session/
 import type { TaskCoordinator } from "../sakura/workflow/coordinator.js";
 import type { LoopGuard, LoopGuardOptions } from "../sakura/workflow/loop-guard.js";
 import type { TraceCheckpointPhase, TraceRun, TraceStore } from "../sakura/workflow/trace.js";
+import type { MultiAgentCoordinator } from "../sakura/features/multi-agent/coordinator.js";
+import type { MultiAgentConfigController } from "../sakura/features/multi-agent/config.js";
 
 export interface SakuraModelController {
   setModel(model: Model<Api>): Promise<void>;
@@ -32,6 +34,8 @@ export interface SakuraPiExtensionOptions {
   loopLimits?: LoopGuardOptions;
   gitService?: GitWorkspaceService;
   traceStore?: TraceStore;
+  multiAgent?: MultiAgentCoordinator;
+  multiAgentConfig?: MultiAgentConfigController;
 }
 
 export type SakuraExtensionOptions = SakuraPiExtensionOptions;
@@ -56,6 +60,7 @@ export interface SakuraPiExtensionContext {
   readonly coordinator: TaskCoordinator;
   readonly options: SakuraPiExtensionOptions;
   readonly gitService: GitWorkspaceService;
+  readonly multiAgent: MultiAgentCoordinator | undefined;
   readonly loopGuard: LoopGuard;
   readonly loopLimits: LoopGuardOptions;
   readonly state: SakuraPiExtensionState;

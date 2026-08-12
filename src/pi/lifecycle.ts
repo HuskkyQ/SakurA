@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { modelReference } from "./model-config.js";
 import { isSakuraFallbackEligibleError } from "./model-routing.js";
-import { decideToolCall } from "../sakura/workflow/policy.js";
+import { decideToolCall, isSakuraMutationTool } from "../sakura/workflow/policy.js";
 import { sanitizeText } from "../sakura/workflow/state/index.js";
 import type { GitApprovalOperation } from "../sakura/workflow/types.js";
 import type { SakuraPiExtensionContext } from "./types.js";
@@ -165,6 +165,16 @@ export function registerSakuraLifecycle(pi: ExtensionAPI, context: SakuraPiExten
     pi.on("input", async (event) => {
       const text = typeof event?.text === "string" ? event.text.trim() : "";
       const gitApproval = parseGitApprovalInput(text);
+      const activeLease = context.coordinator.snapshot.multiAgentLease;
+      if (activeLease && (gitApproval || isReviewApprovalInput(text) || isConfirmationInput(text))) {
+        const images = Array.isArray(event.images) ? event.images : undefined;
+        if (event.source !== "interactive" && event.source !== "rpc") return { action: "handled" };
+        return {
+          action: "transform",
+          text: `[Sakura 暂不接受工作流确认：Multi-agent batch ${activeLease.batchId} 正在运行，请等待全部子会话结束。]`,
+          ...(images ? { images } : {}),
+        };
+      }
       if (gitApproval) {
         if (event.source !== "interactive" && event.source !== "rpc") return { action: "handled" };
         const images = Array.isArray(event.images) ? event.images : undefined;
@@ -251,6 +261,17 @@ export function registerSakuraLifecycle(pi: ExtensionAPI, context: SakuraPiExten
           block: true,
           reason: "Unable to refresh Sakura workflow state; tool execution is blocked",
         };
+      }
+
+      const activeLease = context.coordinator.snapshot.multiAgentLease;
+      if (activeLease && isSakuraMutationTool(event.toolName)) {
+        const reason = `Multi-agent batch ${activeLease.batchId} freezes mutations until all child sessions settle`;
+        await context.recordTrace((run) => run.record("tool_call_blocked", {
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          reason,
+        }));
+        return { block: true, reason };
       }
 
       if (context.state.coSubmittedMutationCallIds.delete(event.toolCallId)) {

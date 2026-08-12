@@ -5,7 +5,7 @@ export interface ToolDecision {
   reason?: string;
 }
 
-const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "user_memory_search", "user_memory_status", "session_search", "session_read", "submit_requirements", "web_search", "fetch_url", "review_changes", "trace_requirements", "task_readiness", "git_status", "git_commit_preview"]);
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "user_memory_search", "user_memory_status", "session_search", "session_read", "subagents", "submit_requirements", "web_search", "fetch_url", "review_changes", "trace_requirements", "task_readiness", "git_status", "git_commit_preview"]);
 const MEMORY_WRITE_TOOLS = new Set(["memory_save", "memory_delete", "user_memory_save", "user_memory_delete"]);
 const CHECK_TOOLS = new Set(["run_checks"]);
 const REVIEW_TOOLS = new Set(["submit_review"]);
@@ -13,6 +13,13 @@ const PLAN_TOOLS = new Set(["suggest_plan", "submit_plan", "update_plan"]);
 const GIT_PREPARATION_TOOLS = new Set(["prepare_git_workspace"]);
 const GIT_DELIVERY_TOOLS = new Set(["git_commit", "git_push", "git_create_pr", "git_merge_pr", "git_rollback"]);
 const FILE_MUTATION_TOOLS = new Set(["edit", "write"]);
+const SAKURA_MUTATION_TOOLS = new Set([
+  "edit", "write", "bash", "knowledge_index",
+  "memory_save", "memory_delete", "user_memory_save", "user_memory_delete",
+  "submit_requirements", "suggest_plan", "submit_plan", "update_plan",
+  "run_checks", "submit_review", "prepare_git_workspace",
+  "git_commit", "git_push", "git_create_pr", "git_merge_pr", "git_rollback",
+]);
 const DANGEROUS_COMMAND = /\bsudo\b|\brm\s+(?:(?:-[^\s]*r[^\s]*)|--recursive)\b/iu;
 const AMBIGUOUS_SHELL = /['"\\$`(){}\[\]*?<>]/u;
 const ENV_OPTIONS_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
@@ -131,6 +138,10 @@ export function decideToolCall(
   return planSubmitted
     ? { allowed: true }
     : { allowed: false, reason: "A task plan must be submitted before running project commands" };
+}
+
+export function isSakuraMutationTool(toolName: string): boolean {
+  return SAKURA_MUTATION_TOOLS.has(toolName);
 }
 
 function isExplicitMemoryConfirmation(input: unknown): boolean {
