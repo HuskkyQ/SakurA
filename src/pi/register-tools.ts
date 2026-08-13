@@ -19,6 +19,7 @@ import { registerTaskReadinessTool } from "../sakura/workflow/task-readiness-too
 import { registerTraceabilityTool } from "../sakura/workflow/traceability-tool.js";
 import { createPiToolRegistry } from "./tool-adapter.js";
 import { createMultiAgentRenderer } from "./multi-agent-render.js";
+import { createMultiAgentProgress } from "./multi-agent-progress.js";
 import type { SakuraPiExtensionContext } from "./types.js";
 
 /** Register Sakura tools in the same stable order as the legacy extension. */
@@ -45,7 +46,7 @@ export function registerSakuraTools(pi: ExtensionAPI, context: SakuraPiExtension
     registerProjectMemoryTools(registry, workspacePath, options.knowledgeStoreDir);
     registerUserMemoryTools(registry, options.knowledgeStoreDir);
   }
-  if (context.multiAgent) registerMultiAgentTool(registry, workspacePath, coordinator, context.multiAgent);
+  if (context.multiAgent) registerMultiAgentTool(registry, workspacePath, coordinator, context.multiAgent, createMultiAgentProgress);
   registerRequirementsTool(registry, coordinator);
   registerPlanTools(registry, coordinator);
   registerTraceabilityTool(registry, coordinator);

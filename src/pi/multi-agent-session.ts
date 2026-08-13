@@ -1,6 +1,7 @@
 import {
   createAgentSessionFromServices,
   createAgentSessionServices,
+  type AgentSessionEvent,
   type InlineExtension,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
@@ -12,6 +13,7 @@ import { registerSymbolTool } from "../sakura/features/project-analysis/symbol-t
 import { formatTaskEnvelope, ROLE_PROMPTS } from "../sakura/features/multi-agent/prompts.js";
 import { normalizeSubagentResult } from "../sakura/features/multi-agent/normalize.js";
 import type { SubagentResult, SubagentRunInput, SubagentRunner, SubagentUsage } from "../sakura/features/multi-agent/types.js";
+import { describeSubagentActivity } from "./multi-agent-activity.js";
 import { createPiToolRegistry } from "./tool-adapter.js";
 
 interface PiSubagentSdk {
@@ -83,10 +85,14 @@ export class PiSubagentRunner implements SubagentRunner {
       if (!session.getAvailableThinkingLevels().includes(input.selection.thinking)) {
         throw new Error(`Thinking level is not supported by ${input.selection.model}: ${input.selection.thinking}`);
       }
-      unsubscribe = session.subscribe((event: { type: string }) => {
-        if (event.type !== "turn_end") return;
-        turns += 1;
-        input.onProgress({ summary: `turn ${turns} completed`, usage: usageOf(session, turns, startedAt) });
+      unsubscribe = session.subscribe((event: AgentSessionEvent) => {
+        if (event.type === "turn_end") {
+          turns += 1;
+          input.onProgress({ summary: `已完成第 ${turns} 轮`, usage: usageOf(session, turns, startedAt) });
+          return;
+        }
+        const summary = describeSubagentActivity(event, this.options.workspace);
+        if (summary) input.onProgress({ summary, usage: usageOf(session, turns, startedAt) });
       });
       if (input.signal.aborted) abort();
       else input.signal.addEventListener("abort", abort, { once: true });

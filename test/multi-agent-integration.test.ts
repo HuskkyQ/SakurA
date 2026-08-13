@@ -10,6 +10,7 @@ import { registerMultiAgentTool } from "../src/sakura/features/multi-agent/tool.
 import { JsonlMultiAgentTraceStore } from "../src/sakura/features/multi-agent/trace.js";
 import type { SubagentResult, SubagentRunInput, SubagentRunner } from "../src/sakura/features/multi-agent/types.js";
 import { isSakuraMutationTool } from "../src/sakura/workflow/policy.js";
+import { createMultiAgentProgress } from "../src/pi/multi-agent-progress.js";
 
 test("runs two Scouts concurrently before Planner and emits one bounded sanitized parent result", async () => {
   const agentDir = await mkdtemp(join(tmpdir(), "sakura-multi-integration-"));
@@ -56,7 +57,7 @@ test("runs two Scouts concurrently before Planner and emits one bounded sanitize
     let registered: any;
     registerMultiAgentTool({ registerTool(tool: unknown) { registered = tool; } } as any, process.cwd(), {
       snapshot: { stage: "implementing", changedFiles: [] },
-    }, coordinator);
+    }, coordinator, createMultiAgentProgress);
     const updates: any[] = [];
     const result = await registered.execute({
       params: { tasks: [

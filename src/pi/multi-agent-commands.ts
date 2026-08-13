@@ -3,6 +3,8 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { collectReviewSnapshot } from "../sakura/features/review/service.js";
 import type { SubagentRole, SubagentThinkingLevel, SubagentTier } from "../sakura/features/multi-agent/types.js";
 import { sanitizeText } from "../sakura/workflow/state/index.js";
+import { createMultiAgentComponent, createMultiAgentMessageRenderer } from "./multi-agent-render.js";
+import { createMultiAgentProgress } from "./multi-agent-progress.js";
 import type { SakuraPiExtensionContext } from "./types.js";
 
 const ROLES = new Set<SubagentRole>(["scout", "planner", "reviewer"]);
@@ -53,6 +55,7 @@ export function parseSubagentCommand(input: string): ParsedSubagentCommand {
 
 export function registerMultiAgentCommands(pi: ExtensionAPI, context: SakuraPiExtensionContext): void {
   if (!context.multiAgent || !context.options.multiAgentConfig) return;
+  pi.registerMessageRenderer("sakura-subagent-result", createMultiAgentMessageRenderer());
 
   pi.registerCommand("subagent", {
     description: "Run one read-only Scout, Planner, or Reviewer",
@@ -64,29 +67,67 @@ export function registerMultiAgentCommands(pi: ExtensionAPI, context: SakuraPiEx
         const thinking = asThinking(ctx.thinkingLevel);
         if (!currentModel || !thinking) throw new Error("请先选择主 Agent 模型和推理等级");
         const snapshot = parsed.role === "reviewer" ? await collectReviewSnapshot(context.workspacePath) : undefined;
-        const result = await context.multiAgent!.run({
-          source: "manual",
-          request: { tasks: [{ id: `${parsed.role}-manual`, role: parsed.role, task: parsed.task, dependsOn: [] }] },
-          gate: {
-            stage: context.coordinator.snapshot.stage,
-            hasDiff: snapshot?.status === "ready" && snapshot.changedFiles.length > 0,
-            cancelled: false,
-          },
-          ...(snapshot === undefined ? {} : { diffSnapshot: snapshot.diff }),
-          ...(Object.keys(parsed.override).length === 0 ? {} : { userOverride: parsed.override }),
-          modelContext: {
-            parentModel: currentModel,
-            parentThinking: thinking,
-            availableModels: ctx.modelRegistry.getAvailable().map((model) => ({ reference: `${model.provider}/${model.id}` })),
-          },
+        const task = { id: `${parsed.role}-manual`, role: parsed.role, task: parsed.task, dependsOn: [] };
+        let widgetKey: string | undefined;
+        let cancellationRequested = false;
+        const progress = createMultiAgentProgress([task], (details) => {
+          if (!widgetKey) return;
+          ctx.ui.setWidget(widgetKey, (_tui, theme) => createMultiAgentComponent(details, false, theme), { placement: "aboveEditor" });
         });
-        pi.sendMessage({
-          customType: "sakura-subagent-result",
-          content: JSON.stringify(result),
-          display: true,
-          details: result,
-        }, { deliverAs: "nextTurn", triggerTurn: false });
-        ctx.ui.notify(`子 Agent 已完成：${result.batchId}（${result.status}）`, "info");
+        const stopInput = ctx.ui.onTerminalInput((data) => {
+          if (data !== "\u001b") return undefined;
+          if (!cancellationRequested) {
+            cancellationRequested = true;
+            void context.multiAgent!.cancelActiveBatch("用户取消子 Agent 批次").catch((error) => {
+              ctx.ui.notify(`子 Agent 批次取消失败：${sanitizeText(errorMessage(error))}`, "error");
+            });
+          }
+          return { consume: true };
+        });
+        try {
+          const run = context.multiAgent!.run({
+            source: "manual",
+            request: { tasks: [task] },
+            gate: {
+              stage: context.coordinator.snapshot.stage,
+              hasDiff: snapshot?.status === "ready" && snapshot.changedFiles.length > 0,
+              cancelled: false,
+            },
+            ...(snapshot === undefined ? {} : { diffSnapshot: snapshot.diff }),
+            ...(Object.keys(parsed.override).length === 0 ? {} : { userOverride: parsed.override }),
+            modelContext: {
+              parentModel: currentModel,
+              parentThinking: thinking,
+              availableModels: ctx.modelRegistry.getAvailable().map((model) => ({ reference: `${model.provider}/${model.id}` })),
+            },
+            onEvent: progress.onEvent,
+          });
+          widgetKey = `sakura-subagents:${context.multiAgent!.activeBatchId ?? task.id}`;
+          progress.publishNow();
+          const result = await run;
+          const details = progress.finish(result);
+          pi.sendMessage({
+            customType: "sakura-subagent-result",
+            content: JSON.stringify(result),
+            display: true,
+            details,
+          }, { deliverAs: "nextTurn", triggerTurn: false });
+          ctx.ui.notify(`子 Agent 已结束：${result.batchId}（${result.status}）`, "info");
+        } catch (error) {
+          const reason = sanitizeText(errorMessage(error));
+          const details = progress.fail(reason);
+          pi.sendMessage({
+            customType: "sakura-subagent-result",
+            content: `Subagent execution failed: ${reason}`,
+            display: true,
+            details,
+          }, { deliverAs: "nextTurn", triggerTurn: false });
+          throw error;
+        } finally {
+          stopInput();
+          progress.dispose();
+          if (widgetKey) ctx.ui.setWidget(widgetKey, undefined, { placement: "aboveEditor" });
+        }
       } catch (error) {
         ctx.ui.notify(`子 Agent 执行失败：${sanitizeText(errorMessage(error))}`, "error");
       }

@@ -6,13 +6,20 @@ import type { SubagentRunInput } from "../src/sakura/features/multi-agent/types.
 
 test("creates and disposes an isolated read-only Pi session without a provider call", async () => {
   const calls: Record<string, any>[] = [];
+  const progress: Array<{ summary: string; usage: { turns: number; tokens: number; elapsedMs: number } }> = [];
   let disposed = 0;
   let aborted = 0;
   const listeners: Array<(event: any) => void> = [];
   const session = {
     getAvailableThinkingLevels: () => ["off", "low", "medium", "high"],
     subscribe(listener: (event: any) => void) { listeners.push(listener); return () => listeners.splice(listeners.indexOf(listener), 1); },
-    async prompt(prompt: string) { calls.push({ prompt }); listeners.forEach((listener) => listener({ type: "turn_end" })); },
+    async prompt(prompt: string) {
+      calls.push({ prompt });
+      listeners.forEach((listener) => listener({ type: "tool_execution_start", toolCallId: "read-1", toolName: "read", args: { path: `${process.cwd()}/src/pi/runtime.ts` } }));
+      listeners.forEach((listener) => listener({ type: "tool_execution_end", toolCallId: "read-1", toolName: "read", result: { content: "must not appear" }, isError: false }));
+      listeners.forEach((listener) => listener({ type: "message_update", message: { role: "assistant", content: [] }, assistantMessageEvent: {} }));
+      listeners.forEach((listener) => listener({ type: "turn_end", message: { role: "assistant", content: [] }, toolResults: [] }));
+    },
     async waitForIdle() {},
     async abort() { aborted += 1; },
     dispose() { disposed += 1; },
@@ -32,7 +39,7 @@ test("creates and disposes an isolated read-only Pi session without a provider c
   const input: SubagentRunInput = {
     task: { id: "s1", role: "scout", task: "inspect", dependsOn: [] },
     selection: { tier: "light", model: "test/model", thinking: "low", reason: "automatic difficulty" },
-    priorResults: [], limits: { turns: 4, timeoutMs: 1_000, tokens: 100 }, signal: new AbortController().signal, onProgress: () => undefined,
+    priorResults: [], limits: { turns: 4, timeoutMs: 1_000, tokens: 100 }, signal: new AbortController().signal, onProgress: (update) => progress.push(update),
   };
   const result = await runner.run(input);
   const serviceOptions = calls.find((call) => call.services)?.services;
@@ -46,6 +53,13 @@ test("creates and disposes an isolated read-only Pi session without a provider c
   assert.equal(serviceOptions.resourceLoaderOptions.noContextFiles, true);
   assert.match(serviceOptions.resourceLoaderOptions.systemPromptOverride(), /read-only/i);
   assert.equal(result.usage.tokens, 42);
+  assert.deepEqual(progress.map((entry) => entry.summary), [
+    "正在读取 src/pi/runtime.ts",
+    "已完成读取",
+    "正在分析…",
+    "已完成第 1 轮",
+  ]);
+  assert.equal(progress.some((entry) => entry.summary.includes("must not appear")), false);
   assert.equal(disposed, 1);
   assert.equal(listeners.length, 0);
   assert.equal(aborted, 0);
