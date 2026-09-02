@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { modelReference } from "./model-config.js";
 import { isSakuraFallbackEligibleError } from "./model-routing.js";
+import { createSakuraStartupHeader } from "./startup-ui.js";
 import { decideToolCall, isSakuraMutationTool } from "../sakura/workflow/policy.js";
 import { sanitizeText } from "../sakura/workflow/state/index.js";
 import type { GitApprovalOperation } from "../sakura/workflow/types.js";
@@ -14,6 +15,16 @@ const CONFIRMATION_INPUT = /(?:全部确认|确认全部|确认(?:\s+(?:(?:BUG|F
 const PATH_TOOLS = new Set(["read", "edit", "write", "grep", "find", "ls"]);
 
 export function registerSakuraLifecycle(pi: ExtensionAPI, context: SakuraPiExtensionContext): void {
+  if (context.options.applyStartupUiSettings || context.options.startupSkillNames) {
+    pi.on("session_start", async (_event, ctx) => {
+      context.options.applyStartupUiSettings?.();
+      if (ctx.mode !== "tui") return;
+      if (!context.options.startupSkillNames) return;
+      const skillNames = context.options.startupSkillNames?.() ?? [];
+      ctx.ui.setHeader((_tui, theme) => createSakuraStartupHeader(skillNames, theme));
+    });
+  }
+
   if (context.options.traceStore) {
       pi.on("before_agent_start", async (event) => {
         try {
@@ -359,30 +370,36 @@ export function registerSakuraLifecycle(pi: ExtensionAPI, context: SakuraPiExten
         }
         try {
           await context.coordinator.beginFileMutation(relativePath);
-        } catch {
+        } catch (error) {
+          const reason = mutationStepReason(error);
           await context.recordTrace((run) => run.record("tool_call_blocked", {
             toolName: event.toolName,
             toolCallId: event.toolCallId,
-            reason: "Unable to persist the Sakura mutation barrier",
+            reason,
           }));
           return {
             block: true,
-            reason: "Unable to persist the Sakura mutation barrier; file mutation is blocked",
+            reason: reason === "Unable to persist the Sakura mutation barrier"
+              ? `${reason}; file mutation is blocked`
+              : reason,
           };
         }
         context.state.inFlightMutations.set(event.toolCallId, { kind: "file", path: relativePath });
       } else if (event.toolName === "bash") {
         try {
           await context.coordinator.beginBashMutation();
-        } catch {
+        } catch (error) {
+          const reason = mutationStepReason(error);
           await context.recordTrace((run) => run.record("tool_call_blocked", {
             toolName: event.toolName,
             toolCallId: event.toolCallId,
-            reason: "Unable to persist the Sakura mutation barrier",
+            reason,
           }));
           return {
             block: true,
-            reason: "Unable to persist the Sakura mutation barrier; command execution is blocked",
+            reason: reason === "Unable to persist the Sakura mutation barrier"
+              ? `${reason}; command execution is blocked`
+              : reason,
           };
         }
         context.state.inFlightMutations.set(event.toolCallId, { kind: "bash" });
@@ -484,6 +501,13 @@ function parseGitApprovalInput(value: string): { operation: GitApprovalOperation
   if (value === "确认合并") return { operation: "merge", label: "合并" };
   if (value === "确认回滚") return { operation: "rollback", label: "回滚" };
   return undefined;
+}
+
+function mutationStepReason(error: unknown): string {
+  const message = error instanceof Error ? sanitizeText(error.message) : "";
+  return message.includes("当前任务步骤未就绪")
+    ? message
+    : "Unable to persist the Sakura mutation barrier";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

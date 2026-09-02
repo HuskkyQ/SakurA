@@ -18,6 +18,14 @@ src/main.ts
                  └─ 注册 Agent Loop 生命周期与安全门禁
 ```
 
+## Agent Loop 与 Sakura 工作流边界
+
+Sakura 不复制也不替换 Pi 的 Agent Loop。Pi 负责会话、流式输出、多模态消息和
+工具执行；Sakura 通过生命周期适配和工具策略提供需求确认、任务计划、Git、Review
+和回归检查门禁。带 `kind` 的 Sakura 计划还要求先将唯一当前步骤更新为
+`in_progress`，文件修改只能发生在 `implement` 步骤，项目命令只能发生在
+`implement` 或 `test` 步骤；无 `kind` 的旧计划保持兼容。
+
 ## 目标目录职责
 
 ```text

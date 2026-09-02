@@ -55,6 +55,27 @@ test("saves and reloads a version-1 intake state without secrets", async () => {
   }
 });
 
+test("drops the removed preflight marker when loading a legacy task state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-task-store-legacy-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(root);
+  const legacyState = {
+    ...intakeState(workspace),
+    preflight: {
+      status: "required",
+      inputHash: "0".repeat(64),
+      updatedAt: "2026-08-08T00:00:00.000Z",
+    },
+  };
+
+  try {
+    await writeFile(store.pathFor(workspace), JSON.stringify(legacyState));
+    assert.deepEqual(await store.load(workspace), intakeState(workspace));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("saves and reloads prepared Git state only with a matching confirmed plan", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-task-store-git-"));
   const workspace = join(root, "workspace");

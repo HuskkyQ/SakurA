@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
+
 import { createSakuraRuntime } from "../src/pi/runtime.js";
 import { SAKURA_SYSTEM_PROMPT } from "../src/sakura/runtime/system-prompt.js";
 import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
@@ -128,6 +130,71 @@ test("runtime ignores untrusted project resources and loads only the Sakura exte
     else process.env.PI_OFFLINE = originalOffline;
     if (originalMarker === undefined) delete process.env.SAKURA_RUNTIME_MARKER;
     else process.env.SAKURA_RUNTIME_MARKER = originalMarker;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("embedded Pi runtime persists settings in Sakura without changing Pi settings", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-runtime-settings-"));
+  const workspace = join(root, "workspace");
+  const piDir = join(root, "pi-agent");
+  const sakuraDir = join(root, "sakura-agent");
+  const originalPiAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const originalOffline = process.env.PI_OFFLINE;
+  let runtime: Awaited<ReturnType<typeof createSakuraRuntime>> | undefined;
+
+  try {
+    await mkdir(workspace, { recursive: true });
+    await mkdir(piDir, { recursive: true });
+    await mkdir(sakuraDir, { recursive: true });
+    await writeFile(join(piDir, "settings.json"), '{"theme":"PiTheme"}\n');
+    await writeFile(join(sakuraDir, "settings.json"), '{"theme":"SakuraTheme"}\n');
+    process.env.PI_CODING_AGENT_DIR = piDir;
+    process.env.PI_OFFLINE = "1";
+
+    const coordinator = await TaskCoordinator.load(workspace);
+    runtime = await createSakuraRuntime(workspace, coordinator, sakuraDir);
+    runtime.session.settingsManager.setTheme("Neon Arcade");
+    await runtime.session.settingsManager.flush();
+
+    assert.equal(JSON.parse(await readFile(join(piDir, "settings.json"), "utf8")).theme, "PiTheme");
+    assert.equal(JSON.parse(await readFile(join(sakuraDir, "settings.json"), "utf8")).theme, "Neon Arcade");
+  } finally {
+    await runtime?.dispose();
+    if (originalPiAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalPiAgentDir;
+    if (originalOffline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = originalOffline;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps Pi startup notices quiet without persisting Pi UI settings into Sakura config", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-runtime-startup-settings-"));
+  const workspace = join(root, "workspace");
+  const agentDir = join(root, "agent");
+  const settingsPath = join(agentDir, "settings.json");
+  const originalOffline = process.env.PI_OFFLINE;
+  let runtime: Awaited<ReturnType<typeof createSakuraRuntime>> | undefined;
+
+  try {
+    await mkdir(workspace, { recursive: true });
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(settingsPath, JSON.stringify({ lastChangelogVersion: "0.0.1" }));
+    process.env.PI_OFFLINE = "1";
+
+    const coordinator = await TaskCoordinator.load(workspace);
+    runtime = await createSakuraRuntime(workspace, coordinator, agentDir);
+
+    assert.equal(runtime.session.settingsManager.getQuietStartup(), true);
+    assert.equal(runtime.session.settingsManager.getLastChangelogVersion(), PI_VERSION);
+    assert.equal(runtime.session.settingsManager.getGlobalSettings().quietStartup, undefined);
+    assert.equal(runtime.session.settingsManager.getGlobalSettings().lastChangelogVersion, "0.0.1");
+    assert.deepEqual(JSON.parse(await readFile(settingsPath, "utf8")), { lastChangelogVersion: "0.0.1" });
+  } finally {
+    await runtime?.dispose();
+    if (originalOffline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = originalOffline;
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -277,7 +344,7 @@ test("runtime reads providers from Sakura models.json and persists manual select
     assert.ok(selected);
     assert.equal(runtime.services.modelRuntime.getModel("pi-only", "pi-model"), undefined);
 
-    await runtime.session.setModel(selected);
+    await runtime.session.setModel(selected, { persist: true });
     const settings = JSON.parse(await readFile(join(sakuraDir, "settings.json"), "utf8")) as Record<string, unknown>;
     assert.equal(settings.defaultProvider, "sakura-only");
     assert.equal(settings.defaultModel, "sakura-model");

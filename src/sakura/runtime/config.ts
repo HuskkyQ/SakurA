@@ -42,7 +42,7 @@ export async function initializeSakuraAgentDir(
   const resolvedAgentDir = resolve(agentDir);
   const resolvedSourceAgentDir = resolve(sourceAgentDir);
   if (resolvedAgentDir === resolvedSourceAgentDir) {
-    return { agentDir: resolvedAgentDir, sourceAgentDir: resolvedSourceAgentDir, copiedFiles: [] };
+    throw new Error("Sakura and Pi agent directories must be different.");
   }
 
   await mkdir(resolvedAgentDir, { recursive: true, mode: 0o700 });

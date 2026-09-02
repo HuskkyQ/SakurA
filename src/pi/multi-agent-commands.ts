@@ -111,7 +111,7 @@ export function registerMultiAgentCommands(pi: ExtensionAPI, context: SakuraPiEx
             content: JSON.stringify(result),
             display: true,
             details,
-          }, { deliverAs: "nextTurn", triggerTurn: false });
+          });
           ctx.ui.notify(`子 Agent 已结束：${result.batchId}（${result.status}）`, "info");
         } catch (error) {
           const reason = sanitizeText(errorMessage(error));
@@ -121,7 +121,7 @@ export function registerMultiAgentCommands(pi: ExtensionAPI, context: SakuraPiEx
             content: `Subagent execution failed: ${reason}`,
             display: true,
             details,
-          }, { deliverAs: "nextTurn", triggerTurn: false });
+          });
           throw error;
         } finally {
           stopInput();

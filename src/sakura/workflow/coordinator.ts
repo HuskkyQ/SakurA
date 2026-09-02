@@ -17,7 +17,7 @@ import {
   TaskStateConflictError,
   TaskStore,
 } from "./state/index.js";
-import { assertValidTaskPlan, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan/index.js";
+import { assertValidTaskPlan, getTaskPlanReadiness, sanitizeTaskPlan, updateTaskPlanItem, type TaskPlanUpdate } from "./plan/index.js";
 import { collectReviewSnapshot } from "../features/review/service.js";
 import type { CheckRunResult } from "../features/review/service.js";
 import type { GitApprovalOperation, GitDeliveryState, GitPreparationState, InFlightMutation, MultiAgentLease, QualityCheckReport, QualityState, RequirementDraft, ReviewEvidence, ReviewReport, ReviewRequirementCoverage, ReviewTestGap, TaskPlan, TaskState } from "./types.js";
@@ -53,6 +53,22 @@ export class TaskCoordinator {
       && this.state.git?.status === "prepared"
       && (this.state.git.delivery === undefined || (this.state.git.delivery.status === "ready" && this.state.git.delivery.inFlight === undefined))
       && this.state.quality?.approval !== "required";
+  }
+
+  /**
+   * Typed Sakura plans must advance their current implementation/test step
+   * before a mutating Pi tool can run. Legacy plans without `kind` remain
+   * compatible with the existing workflow state format.
+   */
+  canExecuteMutation(kind: InFlightMutation["kind"]): boolean {
+    if (!this.canMutate()) return false;
+    const plan = this.state.plan;
+    if (!plan || !plan.items.some((item) => item.kind !== undefined)) return true;
+    const current = getTaskPlanReadiness(plan).current;
+    if (!current) return false;
+    return kind === "file"
+      ? current.kind === "implement"
+      : current.kind === "implement" || current.kind === "test";
   }
 
   canUpdatePlan(): boolean {
@@ -542,6 +558,9 @@ export class TaskCoordinator {
       }
       if (!this.canMutate()) {
         throw new Error("Mutation requires confirmed requirements, a task plan, and a prepared Git development branch");
+      }
+      if (!this.canExecuteMutation(mutation.kind)) {
+        throw new Error("当前任务步骤未就绪：请先将当前实现或测试步骤更新为 in_progress");
       }
       const nextState: TaskState = {
         ...this.state,

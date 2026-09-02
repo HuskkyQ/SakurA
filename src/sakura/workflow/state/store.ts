@@ -59,7 +59,7 @@ export class TaskStore {
       throw error;
     }
 
-    const state: unknown = JSON.parse(contents);
+    const state: unknown = stripLegacyPreflightState(JSON.parse(contents));
     if (!isTaskState(state)) throw new Error("Invalid or unsupported task state");
     if (state.workspace !== resolvedWorkspace) throw new Error("Task state workspace mismatch");
     return state;
@@ -119,6 +119,18 @@ export class TaskStore {
 function taskStateToken(state: TaskState | undefined): string {
   if (!state) return "missing";
   return createHash("sha256").update(JSON.stringify(sanitizeTaskState(state))).digest("hex");
+}
+
+/** Drop the marker written by the removed task-preprocessing gate. */
+function stripLegacyPreflightState(value: unknown): unknown {
+  if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, "preflight")) return value;
+  const state = { ...value };
+  delete state.preflight;
+  return state;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function isErrnoException(error: unknown, code: string): error is NodeJS.ErrnoException {

@@ -88,6 +88,7 @@ export class SubagentScheduler {
     const limits = this.options.limitsForTier(selection.tier);
     const controller = new AbortController();
     let abortKind: AbortKind | undefined;
+    let latestUsage = { turns: 0, tokens: 0, elapsedMs: 0 };
     const abort = (kind: AbortKind, reason: string) => {
       if (controller.signal.aborted) return;
       abortKind = kind;
@@ -108,6 +109,7 @@ export class SubagentScheduler {
         limits,
         signal: controller.signal,
         onProgress: (update) => {
+          latestUsage = update.usage;
           this.options.emit?.({ type: "progress", taskId: task.id, ...update });
           if (update.usage.turns > limits.turns || update.usage.tokens > limits.tokens) {
             abort("budget", "Subagent turn or token budget exceeded");
@@ -119,9 +121,10 @@ export class SubagentScheduler {
       return result;
     } catch (error) {
       const status = abortKind === "cancelled" ? "cancelled" : abortKind === "timeout" ? "timeout" : "failed";
-      const reason = error instanceof Error ? error.message : String(error);
+      const terminalError = controller.signal.aborted ? controller.signal.reason : error;
+      const reason = terminalError instanceof Error ? terminalError.message : String(terminalError);
       this.options.emit?.({ type: "failed", taskId: task.id, reason });
-      return terminalResult(task, selection, status, reason);
+      return terminalResult(task, selection, status, reason, latestUsage);
     } finally {
       clearTimeout(timer);
       batchSignal.removeEventListener("abort", onBatchAbort);
@@ -153,6 +156,7 @@ function terminalResult(
   selection: ModelSelection,
   status: SubagentResult["status"],
   summary: string,
+  usage = { turns: 0, tokens: 0, elapsedMs: 0 },
 ): SubagentResult {
   return {
     taskId: task.id,
@@ -162,7 +166,7 @@ function terminalResult(
     evidence: [],
     risks: [],
     recommendations: [],
-    usage: { turns: 0, tokens: 0, elapsedMs: 0 },
+    usage,
     selection,
   };
 }

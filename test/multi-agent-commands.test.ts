@@ -17,7 +17,7 @@ test("parses manual roles, quoted tasks, overrides, and literal flag-like text",
   assert.throws(() => parseSubagentCommand("scout"), /不能为空/u);
 });
 
-test("manual completion is delivered as nextTurn without starting a main turn", async () => {
+test("manual completion is displayed immediately without starting a main turn", async () => {
   const fixture = commandFixture();
   await fixture.commands.get("subagent")!.handler("scout inspect runtime", fixture.commandContext);
 
@@ -25,7 +25,7 @@ test("manual completion is delivered as nextTurn without starting a main turn", 
   assert.equal(fixture.runs[0]?.source, "manual");
   assert.equal(fixture.messages.length, 1);
   assert.equal(fixture.messages[0]?.message.customType, "sakura-subagent-result");
-  assert.deepEqual(fixture.messages[0]?.options, { deliverAs: "nextTurn", triggerTurn: false });
+  assert.equal(fixture.messages[0]?.options, undefined);
   assert.equal(fixture.userMessages, 0);
 });
 
@@ -52,6 +52,7 @@ test("manual subagent clears listeners and widget after failure", async () => {
   assert.equal(fixture.hasTerminalInput(), false);
   assert.match(fixture.notifications.at(-1)?.message ?? "", /provider failed/u);
   assert.equal(fixture.messages.at(-1)?.message.customType, "sakura-subagent-result");
+  assert.equal(fixture.messages.at(-1)?.options, undefined);
 });
 
 test("configuration commands validate models and cancel before disabling", async () => {
@@ -134,7 +135,7 @@ function commandFixture(order: string[] = [], options: { deferUntilCancel?: bool
     registerCommand(name: string, command: { handler(args: string, ctx: any): Promise<void> }) {
       commands.set(name, command);
     },
-    sendMessage(message: any, options: any) {
+    sendMessage(message: any, options?: any) {
       messages.push({ message, options });
     },
     sendUserMessage() {

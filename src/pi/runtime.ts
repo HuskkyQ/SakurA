@@ -11,6 +11,7 @@ import {
   type InlineExtension,
   SessionManager,
   SettingsManager,
+  VERSION as PI_VERSION,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionServices, SessionStats } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -24,6 +25,7 @@ import { inspectSakuraProviderConfig, migrateSakuraProviderConfig } from "../sak
 import { indexSakuraSessionHistory, readSakuraSessionHistory } from "../sakura/features/session/history.js";
 import { SAKURA_SYSTEM_PROMPT } from "../sakura/runtime/system-prompt.js";
 import { resolveSakuraAgentDir } from "../sakura/runtime/config.js";
+import { writeSakuraFrontendPreference } from "../sakura/tui/preference.js";
 import { prepareSakuraSkillPaths } from "../sakura/runtime/skills.js";
 import type { SakuraUsageController } from "./usage.js";
 import { TraceStore } from "../sakura/workflow/trace.js";
@@ -81,10 +83,36 @@ const SAKURA_EXTENSION_PATH = "<inline:sakura-workflow>";
 const SAKURA_EXTENSION_TOOLS = new Set(["fetch_url", "git_commit", "git_commit_preview", "git_create_pr", "git_merge_pr", "git_push", "git_rollback", "git_status", "inspect_project", "inspect_symbols", "knowledge_index", "knowledge_search", "knowledge_status", "memory_search", "memory_status", "memory_save", "memory_delete", "user_memory_search", "user_memory_status", "user_memory_save", "user_memory_delete", "session_search", "session_read", "subagents", "prepare_git_workspace", "review_changes", "run_checks", "suggest_plan", "submit_plan", "submit_requirements", "submit_review", "task_readiness", "trace_requirements", "update_plan", "web_search"]);
 const SAKURA_THEMES_PATH = fileURLToPath(new URL("../../themes", import.meta.url));
 
+export type SakuraSessionSelection =
+  | { mode: "new" }
+  | { mode: "continue" }
+  | { mode: "session"; id: string };
+
+export async function createSakuraSessionManager(
+  workspace: string,
+  agentDir: string,
+  selection: SakuraSessionSelection = { mode: "new" },
+): Promise<SessionManager> {
+  const workspacePath = await canonicalWorkspace(workspace);
+  const sessionDir = getSakuraSessionDir(workspacePath, agentDir);
+  if (selection.mode === "continue") return SessionManager.continueRecent(workspacePath, sessionDir);
+  if (selection.mode === "session") {
+    const sessions = await SessionManager.list(workspacePath, sessionDir);
+    const matches = sessions.filter((session) => session.id === selection.id || session.id.startsWith(selection.id));
+    if (matches.length === 0) throw new Error(`未找到 Sakura 会话：${sanitizeText(selection.id)}`);
+    if (matches.length > 1) throw new Error(`Sakura 会话 ID 不唯一：${sanitizeText(selection.id)}`);
+    const selected = matches[0];
+    if (!selected) throw new Error(`未找到 Sakura 会话：${sanitizeText(selection.id)}`);
+    return SessionManager.open(selected.path, sessionDir, workspacePath);
+  }
+  return SessionManager.create(workspacePath, sessionDir);
+}
+
 export async function createSakuraRuntime(
   workspace: string,
   coordinator: TaskCoordinator,
   agentDir = resolveSakuraAgentDir(),
+  initialSessionManager?: SessionManager,
 ) {
   const workspacePath = await canonicalWorkspace(workspace);
   const sakuraAgentDir = resolve(agentDir);
@@ -113,8 +141,15 @@ export async function createSakuraRuntime(
     }
 
     const settingsManager = SettingsManager.create(workspacePath, agentDir, { projectTrusted: false });
+    const applyStartupUiSettings = () => settingsManager.applyOverrides({
+      quietStartup: true,
+      lastChangelogVersion: PI_VERSION,
+    });
     const modelRouting = createSakuraModelRoutingController(agentDir, await loadSakuraRoutingConfig(agentDir));
-    let currentSession: { setModel(model: Model<Api>): Promise<void>; getSessionStats(): SessionStats } | undefined;
+    let currentSession: {
+      setModel(model: Model<Api>, options?: { persist?: boolean }): Promise<void>;
+      getSessionStats(): SessionStats;
+    } | undefined;
     const flushSettings = async () => {
       await settingsManager.flush();
       const errors = settingsManager.drainErrors();
@@ -125,7 +160,7 @@ export async function createSakuraRuntime(
     const modelController: SakuraModelController = {
       setModel: async (model) => {
         if (!currentSession) throw new Error("Sakura 模型运行时尚未准备完成");
-        await currentSession.setModel(model);
+        await currentSession.setModel(model, { persist: true });
         await flushSettings();
       },
     };
@@ -135,6 +170,7 @@ export async function createSakuraRuntime(
         return currentSession.getSessionStats();
       },
     };
+    let getStartupSkillNames: () => readonly string[] = () => [];
     const extension: InlineExtension = {
       name: "sakura-workflow",
       factory: createSakuraExtension(workspacePath, coordinator, {
@@ -162,6 +198,11 @@ export async function createSakuraRuntime(
         traceStore: new TraceStore(join(agentDir, "runs")),
         multiAgent,
         multiAgentConfig,
+        applyStartupUiSettings,
+        startupSkillNames: () => getStartupSkillNames(),
+        tuiPreference: {
+          write: (frontend) => writeSakuraFrontendPreference(agentDir, frontend),
+        },
       }),
     };
     const skillSources = [join(agentDir, "skills"), join(homedir(), ".agents", "skills")];
@@ -194,6 +235,10 @@ export async function createSakuraRuntime(
       },
     });
     assertSakuraWorkflowExtension(services);
+    // Resource loading may reload SettingsManager, so apply Sakura's transient
+    // Pi UI policy only after services have finished loading persisted settings.
+    applyStartupUiSettings();
+    getStartupSkillNames = () => services.resourceLoader.getSkills().skills.map((skill) => skill.name);
     const sessionResult = await createAgentSessionFromServices({
       services,
       sessionManager,
@@ -220,7 +265,7 @@ export async function createSakuraRuntime(
   return createAgentSessionRuntime(createRuntime, {
     cwd: workspacePath,
     agentDir: sakuraAgentDir,
-    sessionManager: SessionManager.create(workspacePath, getSakuraSessionDir(workspacePath, sakuraAgentDir)),
+    sessionManager: initialSessionManager ?? SessionManager.create(workspacePath, getSakuraSessionDir(workspacePath, sakuraAgentDir)),
   });
 }
 

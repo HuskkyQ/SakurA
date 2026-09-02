@@ -11,9 +11,14 @@ import type { LoopGuard, LoopGuardOptions } from "../sakura/workflow/loop-guard.
 import type { TraceCheckpointPhase, TraceRun, TraceStore } from "../sakura/workflow/trace.js";
 import type { MultiAgentCoordinator } from "../sakura/features/multi-agent/coordinator.js";
 import type { MultiAgentConfigController } from "../sakura/features/multi-agent/config.js";
+import type { SakuraFrontend } from "../sakura/tui/preference.js";
 
 export interface SakuraModelController {
   setModel(model: Model<Api>): Promise<void>;
+}
+
+export interface SakuraTuiPreferenceController {
+  write(frontend: SakuraFrontend): Promise<void>;
 }
 
 /**
@@ -36,6 +41,9 @@ export interface SakuraPiExtensionOptions {
   traceStore?: TraceStore;
   multiAgent?: MultiAgentCoordinator;
   multiAgentConfig?: MultiAgentConfigController;
+  applyStartupUiSettings?: () => void;
+  startupSkillNames?: () => readonly string[];
+  tuiPreference?: SakuraTuiPreferenceController;
 }
 
 export type SakuraExtensionOptions = SakuraPiExtensionOptions;

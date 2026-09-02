@@ -219,6 +219,26 @@ export function registerSakuraCommands(pi: ExtensionAPI, context: SakuraPiExtens
       });
     }
 
+    if (context.options.tuiPreference) {
+      pi.registerCommand("tui", {
+        description: "Choose the Sakura or Pi terminal frontend for the next launch",
+        handler: async (args, ctx) => {
+          const frontend = args.trim();
+          if (frontend !== "pi" && frontend !== "sakura") {
+            ctx.ui.notify("用法：/tui pi 或 /tui sakura", "error");
+            return;
+          }
+          try {
+            await context.options.tuiPreference!.write(frontend);
+            ctx.ui.notify(`已保存 ${frontend} 前端偏好，重启 Sakura 后生效。`, "info");
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            ctx.ui.notify(`保存前端偏好失败：${sanitizeText(message)}`, "error");
+          }
+        },
+      });
+    }
+
     pi.registerCommand("theme", {
       description: "Choose a built-in Sakura theme",
       handler: async (_args, ctx) => {

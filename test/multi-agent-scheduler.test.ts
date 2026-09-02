@@ -50,13 +50,16 @@ test("enforces progress budgets, timeout, and caller cancellation", async () => 
   const budgetRunner: SubagentRunner = {
     async run(input) {
       input.onProgress({ summary: "over", usage: { turns: 5, tokens: 101, elapsedMs: 1 } });
-      if (input.signal.aborted) throw input.signal.reason;
+      if (input.signal.aborted) throw new Error("Subagent produced no final assistant result");
       await new Promise<void>((_resolve, reject) => input.signal.addEventListener("abort", () => reject(input.signal.reason), { once: true }));
       return result(input);
     },
   };
   const budgetScheduler = new SubagentScheduler({ concurrency: 1, runner: budgetRunner, select: () => selection, limitsForTier: () => limits });
-  assert.equal((await budgetScheduler.run([task("budget")], new AbortController().signal))[0]?.status, "failed");
+  const budgetResult = (await budgetScheduler.run([task("budget")], new AbortController().signal))[0];
+  assert.equal(budgetResult?.status, "failed");
+  assert.equal(budgetResult?.summary, "Subagent turn or token budget exceeded");
+  assert.deepEqual(budgetResult?.usage, { turns: 5, tokens: 101, elapsedMs: 1 });
 
   const hangingRunner: SubagentRunner = { async run(input) { await new Promise<void>((_resolve, reject) => input.signal.addEventListener("abort", () => reject(input.signal.reason), { once: true })); return result(input); } };
   const timeoutScheduler = new SubagentScheduler({ concurrency: 1, runner: hangingRunner, select: () => selection, limitsForTier: () => ({ ...limits, timeoutMs: 5 }) });

@@ -55,6 +55,36 @@ test("lifecycle blocks mutation tools but leaves inspection available while leas
   assert.match(confirmation.text, /batch-active/u);
 });
 
+test("installs an expandable Sakura startup header for Pi TUI", async () => {
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const pi = { on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler) };
+  let startupUiSettingsApplied = 0;
+  const context = {
+    options: {
+      applyStartupUiSettings: () => { startupUiSettingsApplied += 1; },
+      startupSkillNames: () => ["alpha", "beta"],
+    },
+    coordinator: { snapshot: { stage: "intake" } },
+    state: {},
+    workspacePath: process.cwd(),
+    workspaceRealPath: Promise.resolve(process.cwd()),
+    loopGuard: {},
+    loopLimits: { maxDurationMs: 1 },
+  };
+
+  registerSakuraLifecycle(pi as any, context as any);
+  const sessionStart = handlers.get("session_start");
+  assert.ok(sessionStart);
+  let headerFactory: ((tui: unknown, theme: unknown) => { render(width: number): string[] }) | undefined;
+  await sessionStart({ type: "session_start", reason: "startup" }, {
+    mode: "tui",
+    ui: { setHeader: (factory: typeof headerFactory) => { headerFactory = factory; } },
+  });
+
+  assert.ok(headerFactory);
+  assert.equal(startupUiSettingsApplied, 1);
+});
+
 test("sakura-cancel settles children before cancelling and aborting the main run", async () => {
   const commands = new Map<string, { handler(args: string, ctx: any): Promise<void> }>();
   const order: string[] = [];

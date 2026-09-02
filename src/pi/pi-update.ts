@@ -36,6 +36,45 @@ export interface UpdateSakuraPiPackagesOptions {
   runCommand?: PiUpdateCommandRunner;
 }
 
+export type EnsureSakuraPiPackagesOptions = UpdateSakuraPiPackagesOptions;
+
+/**
+ * Check the Sakura source tree for newer Pi packages and run the existing
+ * update-and-verify flow only when an update is available. Published npm
+ * installations do not have a lockfile to update, so they are left alone.
+ */
+export async function ensureSakuraPiPackages(
+  io: PiUpdateIo,
+  options: EnsureSakuraPiPackagesOptions = {},
+): Promise<number> {
+  const packageRoot = options.packageRoot === undefined
+    ? await resolveSakuraPackageRoot(process.cwd()) ?? await resolveSakuraPackageRoot()
+    : await validateSakuraPackageRoot(options.packageRoot);
+  if (packageRoot === undefined) return 0;
+
+  const runCommand = options.runCommand ?? runPnpmCommand;
+  const checkArgs = ["outdated", "--json", "--reporter=append-only", ...SAKURA_PI_PACKAGES] as const;
+  io.stdout.write("正在检查 Sakura 使用的 Pi 依赖版本。\n");
+  let checkOutput: PiUpdateCommandResult;
+  try {
+    checkOutput = await runCommand("pnpm", checkArgs, packageRoot);
+  } catch (error: unknown) {
+    const failure = commandFailureOutput(error);
+    if (parseOutdatedPackages(failure.stdout).length === 0) {
+      writeCommandOutput(io, failure);
+      io.stderr.write("Pi 版本检查失败，继续使用当前版本。\n");
+      return 0;
+    }
+    checkOutput = failure;
+  }
+
+  const outdated = parseOutdatedPackages(checkOutput.stdout);
+  if (outdated.length === 0) return 0;
+
+  io.stdout.write(`发现 Pi 依赖更新：${outdated.map(formatOutdatedPackage).join("、")}。正在自动更新。\n`);
+  return updateSakuraPiPackages(io, { packageRoot, runCommand });
+}
+
 export async function updateSakuraPiPackages(
   io: PiUpdateIo,
   options: UpdateSakuraPiPackagesOptions = {},
@@ -130,4 +169,46 @@ function commandFailureOutput(error: unknown): PiUpdateCommandResult {
       ? candidate.stderr
       : typeof candidate.message === "string" ? candidate.message : String(error),
   };
+}
+
+interface OutdatedPackageInfo {
+  name: string;
+  current: string;
+  latest: string;
+}
+
+function parseOutdatedPackages(output: string): OutdatedPackageInfo[] {
+  const json = parseJsonObject(output);
+  if (json === undefined) return [];
+  const outdated: OutdatedPackageInfo[] = [];
+  for (const packageName of SAKURA_PI_PACKAGES) {
+    const info = json[packageName];
+    if (!isRecord(info)) continue;
+    if (typeof info.current !== "string" || typeof info.latest !== "string" || info.current === info.latest) continue;
+    outdated.push({ name: packageName, current: info.current, latest: info.latest });
+  }
+  return outdated;
+}
+
+function formatOutdatedPackage(info: OutdatedPackageInfo): string {
+  return `${info.name} ${info.current} → ${info.latest}`;
+}
+
+function parseJsonObject(value: string): Record<string, unknown> | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  for (const candidate of [trimmed, trimmed.slice(trimmed.indexOf("{"), trimmed.lastIndexOf("}") + 1)]) {
+    if (!candidate.startsWith("{") || !candidate.endsWith("}")) continue;
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // pnpm may prefix the JSON with a warning; keep looking for a clean object.
+    }
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

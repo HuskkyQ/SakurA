@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { SAKURA_PI_PACKAGES, updateSakuraPiPackages, type PiUpdateCommandRunner } from "../src/pi/pi-update.js";
+import {
+  ensureSakuraPiPackages,
+  SAKURA_PI_PACKAGES,
+  updateSakuraPiPackages,
+  type PiUpdateCommandRunner,
+} from "../src/pi/pi-update.js";
 
 function captureIo() {
   let stdout = "";
@@ -85,6 +90,72 @@ test("refuses to update outside a Sakura source tree", async () => {
     assert.equal(exitCode, 1);
     assert.equal(called, false);
     assert.match(capture.output().stderr, /源码目录|pnpm-lock\.yaml/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("checks Pi versions and updates the source tree only when a package is outdated", async () => {
+  const root = await createPackageRoot();
+  const calls: Array<{ command: string; args: readonly string[]; cwd: string }> = [];
+  const runner: PiUpdateCommandRunner = async (command, args, cwd) => {
+    calls.push({ command, args, cwd });
+    if (args[0] === "outdated") {
+      throw Object.assign(new Error("outdated packages"), {
+        stdout: JSON.stringify({
+          "@earendil-works/pi-coding-agent": { current: "0.84.1", latest: "0.84.4" },
+        }),
+        stderr: "",
+      });
+    }
+    return { stdout: `${args[0]} ok\n`, stderr: "" };
+  };
+  const capture = captureIo();
+
+  try {
+    const exitCode = await ensureSakuraPiPackages(capture.io, { packageRoot: root, runCommand: runner });
+
+    assert.equal(exitCode, 0);
+    assert.deepEqual(calls.map(({ args }) => args[0]), ["outdated", "update", "check", "build", "test"]);
+    assert.match(calls[0]?.args.join(" ") ?? "", /outdated.*--json/u);
+    assert.match(capture.output().stdout, /发现.*Pi.*更新/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("does not update Pi packages when the version check is current", async () => {
+  const root = await createPackageRoot();
+  const calls: string[][] = [];
+  const runner: PiUpdateCommandRunner = async (_command, args) => {
+    calls.push([...args]);
+    return { stdout: "{}\n", stderr: "" };
+  };
+  const capture = captureIo();
+
+  try {
+    const exitCode = await ensureSakuraPiPackages(capture.io, { packageRoot: root, runCommand: runner });
+
+    assert.equal(exitCode, 0);
+    assert.deepEqual(calls.map((args) => args[0]), ["outdated"]);
+    assert.match(capture.output().stdout, /正在检查.*Pi.*版本/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("continues without updating when the Pi version check cannot reach the registry", async () => {
+  const root = await createPackageRoot();
+  const runner: PiUpdateCommandRunner = async () => {
+    throw Object.assign(new Error("registry unavailable"), { stderr: "registry unavailable\n" });
+  };
+  const capture = captureIo();
+
+  try {
+    const exitCode = await ensureSakuraPiPackages(capture.io, { packageRoot: root, runCommand: runner });
+
+    assert.equal(exitCode, 0);
+    assert.match(capture.output().stderr, /版本检查失败.*继续/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
