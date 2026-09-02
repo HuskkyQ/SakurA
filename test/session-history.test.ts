@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { indexSakuraSessionHistory, readSakuraSessionHistory, renderSakuraSessionHistory, renderSakuraSessionTimeline } from "../src/session/history.js";
-import { registerSessionReadTool, registerSessionSearchTool } from "../src/session/tool.js";
+import { indexSakuraSessionHistory, readSakuraSessionHistory, renderSakuraSessionHistory, renderSakuraSessionTimeline } from "../src/sakura/features/session/history.js";
+import { registerSessionReadTool, registerSessionSearchTool } from "../src/sakura/features/session/tool.js";
+import { createPiToolContext, createPiToolHarness, toolText } from "./helpers/pi-tool-host.js";
 
 function sessionLine(type: string, value: Record<string, unknown>): string {
   return JSON.stringify({ type, ...value });
@@ -71,25 +72,17 @@ test("bounds session scanning and skips symlinked or malformed files", async () 
 });
 
 test("session_search is a read-only bounded tool", async () => {
-  const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }>();
-  registerSessionSearchTool({
-    registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }) {
-      registered.set(tool.name, tool);
-    },
-  } as never, "/workspace", "/sessions");
-  registerSessionReadTool({
-    registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }) {
-      registered.set(tool.name, tool);
-    },
-  } as never, "/workspace", "/sessions");
-  const tool = registered.get("session_search");
+  const { tools, registry } = createPiToolHarness();
+  registerSessionSearchTool(registry, "/workspace", "/sessions");
+  registerSessionReadTool(registry, "/workspace", "/sessions");
+  const tool = tools.get("session_search");
   assert.ok(tool);
-  const result = await tool.execute(undefined as never, { query: "Sakura" } as never);
-  assert.match(result.content[0]?.text ?? "", /会话/);
+  const result = await tool.execute("search", { query: "Sakura" }, undefined, undefined, createPiToolContext());
+  assert.match(toolText(result), /会话/);
   assert.equal((result.details as { status: string }).status, "not_available");
-  const readTool = registered.get("session_read");
+  const readTool = tools.get("session_read");
   assert.ok(readTool);
-  const timeline = await readTool.execute(undefined as never, { sessionId: "missing" } as never);
-  assert.match(timeline.content[0]?.text ?? "", /时间线/);
+  const timeline = await readTool.execute("read", { sessionId: "missing" }, undefined, undefined, createPiToolContext());
+  assert.match(toolText(timeline), /时间线/);
   assert.equal((timeline.details as { status: string }).status, "not_available");
 });

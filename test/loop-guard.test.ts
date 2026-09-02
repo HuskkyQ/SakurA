@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { LoopGuard } from "../src/workflow/loop-guard.js";
+import { LoopGuard } from "../src/sakura/workflow/loop-guard.js";
 
 test("LoopGuard allows turns up to the configured limit", () => {
   const guard = new LoopGuard({ maxTurns: 2, maxDurationMs: 10_000, now: () => 100 });

@@ -8,7 +8,7 @@ import {
   createConfiguredKnowledgeEmbeddingProvider,
   createOpenAICompatibleEmbeddingProvider,
   loadKnowledgeEmbeddingConfig,
-} from "../src/knowledge/embedding.js";
+} from "../src/sakura/features/knowledge/embedding.js";
 
 test("loads the Sakura-owned knowledge embedding configuration", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-knowledge-config-"));

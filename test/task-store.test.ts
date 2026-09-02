@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { hashRequirements, TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, TaskState } from "../src/workflow/types.js";
+import { hashRequirements, TaskStateConflictError, TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { RequirementDraft, TaskState } from "../src/sakura/workflow/types.js";
 
 function intakeState(workspace: string): TaskState {
   return {
@@ -50,6 +50,27 @@ test("saves and reloads a version-1 intake state without secrets", async () => {
     assert.equal(stored.endsWith("\n"), true);
     assert.doesNotMatch(stored, /api[_-]?key|sk-[a-z0-9]{20,}/i);
     assert.deepEqual(await store.load(workspace), state);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("drops the removed preflight marker when loading a legacy task state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-task-store-legacy-"));
+  const workspace = join(root, "workspace");
+  const store = new TaskStore(root);
+  const legacyState = {
+    ...intakeState(workspace),
+    preflight: {
+      status: "required",
+      inputHash: "0".repeat(64),
+      updatedAt: "2026-08-08T00:00:00.000Z",
+    },
+  };
+
+  try {
+    await writeFile(store.pathFor(workspace), JSON.stringify(legacyState));
+    assert.deepEqual(await store.load(workspace), intakeState(workspace));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

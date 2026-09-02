@@ -2,17 +2,21 @@
 
 > 用途：作为 Sakura 后续设计、开发、测试和验收的长期参考清单。
 >
-> 更新时间：2026-08-05
+> 更新时间：2026-08-31
+
+> 本次同步以当前工作树、源码、测试和 README 为准；当前能力状态是本地工作树的核验结果，不代表已发布 npm 版本。工作树仍有未提交改动。
 
 ## 1. 使用方式
 
 每次开发新能力时，先在本文件中确认所属模块、当前状态和完成标准，再补充设计文档、实现计划和测试。
 
-安装后可使用 `sakura` 或简写命令 `skr` 启动同一个 Sakura Agent。
+安装后可使用 `sakura` 或简写命令 `skr` 启动同一个 Sakura Agent；在 Sakura 源码目录执行 `sakura updatepi` 或 `skr updatepi` 可将三个 Pi 包更新到最新稳定版本，并自动运行检查、构建和测试。
 
 联网搜索需要配置 `SAKURA_TAVILY_API_KEY`（也兼容 `TAVILY_API_KEY`）；抓取公开 URL 不需要搜索 Key。单次任务默认最多运行 40 个回合、10 分钟，可通过 `SAKURA_MAX_TURNS` 和 `SAKURA_MAX_DURATION_MS` 调整。
 
-模型和认证默认使用 Sakura 独立目录 `~/.sakura/agent`（可通过 `SAKURA_AGENT_DIR` 覆盖）。首次启动只从 Pi 复制 `models.json`、`auth.json` 和 `settings.json`，之后不再持续同步。交互中可使用 Pi 内置 `/model`，也可使用 Sakura 专属 `/sakura-model` 或 `/sakura-model provider/model` 手动切换；`/sakura-status` 会显示当前 Provider 和模型。自动路由默认关闭，可使用 `/sakura-routing on|off`，并通过 `/sakura-routing set <任务类型> <provider/model>` 和 `/sakura-routing fallback <provider/model...>` 配置；配置保存在 Sakura 独立目录的 `routing.json`。
+模型和认证默认使用 Sakura 独立目录 `~/.sakura/agent`（可通过 `SAKURA_AGENT_DIR` 覆盖）。首次启动只从 Pi 复制 `settings.json`、`models.json`、`models-store.json`、`auth.json` 和 `keybindings.json`，之后不再持续同步。交互中可使用 Pi 内置 `/model`，也可使用 Sakura 专属 `/sakura-model` 或 `/sakura-model provider/model` 手动切换；`/sakura-status` 会显示当前 Provider 和模型。自动路由默认关闭，可使用 `/sakura-routing on|off`，并通过 `/sakura-routing set <任务类型> <provider/model>` 和 `/sakura-routing fallback <provider/model...>` 配置；配置保存在 Sakura 独立目录的 `routing.json`。
+
+从源码工作副本启动时，Sakura 会静默检查 `pi-coding-agent`、`pi-ai` 和 `pi-tui`；有更新才执行更新、检查、构建和测试，成功不写入启动界面，失败只保留一条 Sakura 错误。网络检查失败时继续使用当前版本；全局 npm 安装没有锁文件，不自动改写依赖。手动执行 `sakura updatepi` 才显示完整更新日志。
 
 可选的 RAG Embedding 配置保存在 Sakura 独立目录的 `knowledge.json`，只引用该目录 `models.json` 中已有的 Provider/模型，不把密钥写入知识配置。例如：
 
@@ -54,6 +58,42 @@ Sakura 以以下组合构成完整 Coding Agent：
   + 交互、可观测性与评测
 ```
 
+### 2.1 当前代码架构
+
+Sakura 的入口和 Pi 适配边界如下：
+
+```text
+src/main.ts → src/pi/cli.ts → src/pi/runtime.ts → src/pi/extension.ts
+                                           ↓
+                 src/sakura/workflow + src/sakura/features/*
+```
+
+- `src/pi/` 只负责把 Pi Extension、命令、工具和生命周期事件接到 Sakura 能力模块。
+- `src/sakura/runtime/` 负责 Sakura 自己的配置目录、Provider 校验和系统提示；Pi Model/Session 类型适配保留在 `src/pi/`。
+- `src/sakura/workflow/` 负责需求确认、任务计划、状态持久化、Trace 和修改门禁，不依赖终端 UI。
+- `src/sakura/workflow/state/` 和 `src/sakura/workflow/plan/` 是状态与计划的细分模块。
+- `src/sakura/features/` 下的 `review`、`git`、`network`、`knowledge`、`memory`、`session`、`requirements` 和 `project-analysis` 是相对独立的领域能力。
+
+完整目录、依赖方向和持久化边界见 [`docs/architecture/sakura-architecture.md`](architecture/sakura-architecture.md)。
+
+### 2.2 已实现能力与主要实现方式
+
+下面只列当前工作树中已经有源码和测试证据的能力；`[~]` 项表示 Pi 或 Sakura 已提供基础能力，但仍有明确边界，不能按“完整实现”对外描述。
+
+| 模块 | 已实现内容 | 主要实现方式 | 当前边界 |
+| --- | --- | --- | --- |
+| Pi 运行时与宿主适配 | 独立 Sakura CLI、Pi AgentSession、Sakura 工具和命令 | `src/pi/cli.ts` 解析入口，`src/pi/runtime.ts` 装配 `SettingsManager`、`SessionManager`、Model Runtime 和 inline `sakura-workflow`，`src/pi/extension.ts` 统一注册工具、命令和生命周期 | Agent Loop、流式输出、会话和多模态消息仍由 Pi 提供；Sakura 通过 `src/pi/` 做适配 |
+| 配置隔离与启动策略 | Pi 与 Sakura 配置分离，主题只写 Sakura；启动期 Pi 更新和 Pi 自身更新提示静默 | `src/sakura/runtime/config.ts` 使用 `~/.sakura/agent`；首次只复制允许的初始化文件；Pi TUI 运行期间临时设置 `PI_CODING_AGENT_DIR`；`src/pi/runtime.ts` 用内存 override 隐藏 Pi 启动横幅/Changelog；`src/pi/pi-update.ts` + `src/pi/cli.ts` 负责静默检查和更新 | 首次初始化仍可从 Pi 复制配置；自动更新仅适用于带 `pnpm-lock.yaml` 的 Sakura 源码工作副本 |
+| 需求、计划与修改门禁 | 需求确认、结构化计划、依赖任务、步骤门禁和 fail-closed 修改 | `submit_requirements`、`suggest_plan`、`submit_plan`、`update_plan`、`task_readiness` 写入 `TaskStore`；`src/sakura/workflow/policy.ts` 和生命周期钩子在每次 `edit`、`write`、`bash` 前检查确认、计划步骤、Git 和 mutation barrier | 模型语义拆解仍是确定性规则与 Agent 配合，不是独立规划模型 |
+| 项目理解与代码智能 | 项目扫描、符号查询、相对依赖和静态调用关系 | `src/sakura/features/project-analysis/scan.ts` 做边界扫描；`symbols.ts` / `symbol-tool.ts` 解析 TypeScript/JavaScript 顶层符号、导入和可解析调用边；结果限制路径、文件数、字节数并做会话内增量缓存 | 不支持 LSP、完整类型系统、动态调用和跨进程持久化索引 |
+| Review、测试与 Git 交付 | Diff Review、影响分析、相关测试选择、失败诊断、受控分支交付 | `review_changes` 读取受限 Diff；`impact.ts`、`semantic.ts` 比较导入依赖和 AST 导出/签名；`run_checks` 选择脚本并在高风险时升级完整检查；`git/tool.ts` 和 Git service 执行 fetch、`pull --ff-only`、分支、commit、push、PR、merge、rollback 门禁 | 覆盖率、完整冲突自动解决、完整变更日志和 OS 级沙箱未实现 |
+| Provider、模型与用量 | Sakura 模型目录、手动切换、任务路由、备用模型和统计 | `models.json` / `auth.json` 由 Pi Model Runtime 读取但目录归 Sakura；`/model`、`/sakura-model` 通过 `src/pi/model-config.ts` 切换；`src/pi/model-routing.ts` 按任务、成本、质量或 balanced 策略选择；`/sakura-usage` 读取 Pi `SessionStats` | 没有自定义 Provider 协议；延迟、成功率、费用预算和限流仍待补充 |
+| 知识、项目记忆与用户记忆 | 本地知识索引、可选 Embedding、混合检索、项目/用户记忆 | `knowledge_index` 按规范化工作区对白名单文本做 hash 增量索引；`knowledge_search` 混合关键词/向量并用本地 MMR 重排；`memory_*` 与 `user_memory_*` 分开持久化，写入/删除要求 `confirmed=true` 并拒绝凭据 | 无独立向量数据库、远程重排、自动记忆抽取和多用户隔离 |
+| Multi-Agent v1 | 固定只读 Scout、Planner、Reviewer；自动 `subagents` 和手动 `/subagent`；依赖、并发、取消和恢复 | `MultiAgentCoordinator` 获取 durable mutation lease；`SubagentScheduler` 按 DAG 调度最多 3 路任务；`selection.ts` 按用户覆盖 → 角色档位 → 自动难度 → 主模型回退选模型/推理等级；`PiSubagentRunner` 创建内存 Pi Session，只注册只读分析工具；结果经 schema、脱敏和字节限制后返回 | 最多 6 个任务；子 Agent 不能写文件、Shell、联网、批准或递归委派；没有 Implementer、可写工作树或主任务并行执行 |
+| 终端交互与可观测性 | Pi TUI、Sakura OpenTUI、工具卡、任务轨道、Multi-Agent 进度和 Trace | OpenTUI 由 Bun 前端 + Node Runtime Host 通过 JSONL 协议通信；Pi TUI 使用 `src/pi/multi-agent-progress.ts` 聚合事件、心跳脉冲和用量，`multi-agent-render.ts` 渲染可展开结果；启动头部由 `src/pi/startup-ui.ts` 显示 Sakura 与 Skills 数量，`Ctrl+O` 展开详情 | Multi-Agent 结果目前只接入 Pi TUI；Web UI、IDE 插件和跨会话任务看板未实现 |
+
+主要测试证据位于 `test/cli.test.ts`、`test/system-prompt.test.ts`、`test/multi-agent-*.test.ts`、`test/pi-startup-ui.test.ts` 和 `test/tui/`；完整核验命令见第 4 节。
+
 ## 3. 能力总清单
 
 ### 3.1 模型与推理
@@ -71,11 +111,11 @@ Sakura 以以下组合构成完整 Coding Agent：
 ### 3.2 Agent Loop 与任务执行
 
 - [~] 观察 → 工具调用 → 结果处理 → 继续执行（由 Pi 底座提供）
-- [~] 结构化任务计划和依赖管理（已支持 `suggest_plan` 确定性拆解、`task_readiness` 就绪任务发现、里程碑、子任务、依赖校验和修改前强制门禁；模型语义拆解仍待补充）
-- [~] 子任务并行预览（`task_readiness` 根据依赖和作用范围给出只读并行候选；实际并发执行和资源配额仍待补充）
+- [~] 结构化任务计划和依赖管理（已支持 `suggest_plan` 确定性拆解、`task_readiness` 就绪任务发现、里程碑、子任务、依赖校验，以及带类型计划的当前实现/测试步骤门禁；模型语义拆解仍待补充）
+- [~] 子任务并行预览与执行（`task_readiness` 根据依赖和作用范围给出只读并行候选；Multi-Agent v1 已支持最多 6 个只读任务、最多 3 路并发和 DAG 依赖，主任务实现并行与更细粒度资源配额仍待补充）
 - [~] 中断、恢复、重试和循环检测（已增加回合/时间保护、脱敏结构化 Trace、检查点、`/sakura-trace`、`/sakura-resume` 和 `/sakura-cancel`；存在未确认修改时仍需人工检查，自动重放和细粒度步骤重试待补充）
 - [~] 最大步数、预算和执行时间限制（已实现回合数和时间限制，费用预算待补充）
-- [ ] 多 Agent / Subagent 协作
+- [~] 多 Agent / Subagent 协作（v1 已支持固定 `Scout`、`Planner`、`Reviewer` 只读角色、自动 `subagents` 工具、手动 `/subagent`、难度分级选模、硬预算、取消、Trace 和 durable lease；当前仅 Pi TUI 展示，Implementer、可写工作树和 Sakura OpenTUI 展示仍待补充）
 - [x] 需求未确认时阻止修改类操作
 
 ### 3.3 工具、Skills 与 Extensions
@@ -192,9 +232,11 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] 本地 CLI 交互入口
 - [x] 中文系统提示和需求展示
 - [x] 确认、阻断和恢复原因提示
-- [ ] 工具调用过程的可视化
-- [ ] Diff 预览和审批界面
-- [~] 任务进度和阶段展示（`/sakura-status` 可展示计划进度）
+- [~] 工具调用过程的可视化（Pi TUI 提供工具块和 Multi-Agent 任务行的流式状态、文本脉冲及结构化结果；Sakura OpenTUI 提供可折叠 Tool Card，Multi-Agent 在 OpenTUI 中尚未接入）
+- [x] Pi TUI 启动摘要和 Skills 折叠（默认只显示 Sakura 标识与 Skills 数量，`Ctrl+O` 展开/收起名称；Pi 启动横幅、Changelog 和包更新提示不进入 Sakura 启动界面）
+- [~] Diff 预览和审批界面（Sakura OpenTUI 已提供工作区 Diff overlay；统一的跨前端 Diff 审批闭环仍待补充）
+- [~] 任务进度和阶段展示（`/sakura-status`、Sakura OpenTUI Task Rail 和 Pi TUI Multi-Agent 进度行均可展示状态；完整跨会话任务看板仍待补充）
+- [~] 双终端前端（Pi TUI 与 Sakura OpenTUI；OpenTUI 使用 Bun + Node Runtime Host，并提供对话、工具卡、任务栏、会话抽屉、对话框、图片附件和命令面板）
 - [ ] Web UI
 - [ ] IDE 插件
 - [~] 中断、继续和历史任务管理（Trace MVP 支持活动任务、历史执行事件查看和安全检查点恢复；跨会话完整任务管理待补充）
@@ -205,7 +247,8 @@ Sakura 以以下组合构成完整 Coding Agent：
 - [x] TypeScript 类型检查
 - [x] 自动化测试
 - [x] 构建和依赖审计
-- [x] Sakura 独立配置目录，并在首次启动时复制 Pi 的模型、认证和设置
+- [x] Sakura 独立配置目录，并在首次启动时复制 Pi 的模型、认证、设置和快捷键配置
+- [x] 启动期 Pi 依赖检查与静默更新（源码工作副本自动检查 `pi-coding-agent`、`pi-ai`、`pi-tui`；更新失败停止启动，检查网络失败继续使用当前版本）
 - [~] Provider、模型和工具配置管理（Provider/模型从 Sakura `models.json` 加载，认证使用 Sakura `auth.json`，选择结果写入 Sakura `settings.json`；`/sakura-config status|validate` 提供脱敏校验，`migrate` 提供先校验、默认不覆盖的 Pi 配置迁移，交互式编辑器和 JSONC 完整兼容仍待补充）
 - [x] 结构化日志和 Trace（本地脱敏 JSONL 事件、任务摘要、检查点和 `/sakura-trace` 查看）
 - [~] Token、费用、延迟和成功率指标（Token/费用/上下文已可通过 `/sakura-usage` 查看，延迟、成功率和持久化指标待补充）
@@ -218,9 +261,14 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 ## 4. Sakura 当前基线
 
+> 2026-08-31 现场核验：`pnpm check`、`pnpm build`、`pnpm test`（387 项）、`pnpm test:tui`（109 项）、`pnpm test:package` 和 `git diff --check` 均通过。以下状态描述的是当前工作树，不是已发布包的兼容承诺。
+
 ### 已完成的第一阶段基础能力
 
 - Pi 交互式 Coding Agent 运行时。
+- Pi TUI 与 Sakura OpenTUI 双终端前端；Sakura OpenTUI 使用 Bun + Node Runtime Host，提供对话工作台、工具卡、任务栏、会话抽屉、对话框、Diff overlay、图片附件和命令面板。
+- CLI 启动参数 `--tui pi|sakura`、`--continue` 和 `--session <id>`；`/tui` 可保存下一次启动的前端偏好。
+- 启动期静默检查和更新三个 Pi 包；Pi 版本检查、Changelog、包更新提示和 Pi 启动资源列表不会进入 Sakura 启动界面，失败时只显示一条 Sakura 错误。
 - 项目扫描、项目结构树和受限只读分析。
 - 文本/图片需求拆解、Bug/功能/NFR 分类和假设问题。
 - 需求提交、用户确认和确认版本失效机制。
@@ -233,19 +281,20 @@ Sakura 以以下组合构成完整 Coding Agent：
 - `task_readiness` 串行任务就绪发现，展示当前任务、下一任务、可执行任务、依赖阻塞原因和作用范围不冲突的并行预览（仅只读，不自动并发）。
 - `trace_requirements` 需求追踪工具，将需求映射到任务、变更文件、Review、回归测试和 Git 交付状态。
 - `inspect_symbols` 受边界限制的 TypeScript/JavaScript 符号、相对导入关系和静态调用边索引，支持路径、名称、文件数量、单文件字节数和刷新选项。
-- Sakura 使用独立的 `~/.sakura/agent` 配置和会话目录，首次启动可从 Pi 配置初始化；Skill 同时支持共享目录和 Sakura 专属目录。
+- Sakura 使用独立的 `~/.sakura/agent` 配置和会话目录，首次启动只复制允许的 Pi 配置文件；Pi 的 `~/.pi/agent/settings.json` 不会被写回，主题和模型选择写入 Sakura 配置；Skill 同时支持共享目录和 Sakura 专属目录，并使用轻量索引启动、按变化刷新。
 - Sakura 使用独立 Provider/模型目录，支持 `/model` 和 `/sakura-model` 手动切换，`/sakura-status` 显示当前选择；`/sakura-routing` 支持按任务类型自动选模型、配置备用模型并在确定性 Provider 错误后重试。
 - `user_memory_*` 提供独立于项目的用户偏好/工作习惯记忆，保存和删除均需 `confirmed=true`，不自动抽取且拒绝凭据。
-- 244 项自动化测试（含需求拆解、里程碑/子任务依赖、任务就绪发现与并行预览、需求追踪、符号索引与会话内增量缓存、Provider 配置校验/脱敏/迁移、Review 新增行静态提示、任务计划门禁、Review 持久化、硬确认、AST 变更影响分析、AST 语义 Review、调用方和测试影响传播、自动回归测试选择、失败诊断、Git 交付闭环、Sakura Provider/模型切换、自动路由与质量/成本策略、用量统计、本地知识索引、过期索引保护、Embedding 配置/HTTP 适配、增量向量、混合检索、确定性重排和失败回退、项目记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖、当前工作区持久化会话搜索与时间线回读、用户记忆隔离/过期/敏感信息/显式确认及篡改拒绝覆盖、结构化 Trace 和安全检查点恢复），以及类型检查、构建和依赖审计。
+- Multi-Agent v1：自动 `subagents` 工具和手动 `/subagent` 均可运行固定的只读 `Scout`、`Planner`、`Reviewer`，最多 6 个任务、3 路并发，支持 DAG 依赖、难度分级选模、硬超时/Token/结果上限、取消、结构化 Trace、stale lease 恢复和 durable mutation lease；Pi TUI 会流式展示任务状态、活动脉冲、模型/推理/用量和结构化结果。
+- 387 项 Node 自动化测试 + 109 项 Bun/OpenTUI 测试（覆盖上述工作流、配置隔离、Pi TUI 启动摘要、Multi-Agent 调度与进度、Sakura OpenTUI Host/协议/工作台），以及类型检查、构建、打包冒烟和空白检查。
 
 ### 当前明确缺口
 
 1. Provider 配置文件的交互式编辑、JSONC 完整兼容，以及更细粒度的自动路由/预算策略。
 2. 更完整的自动 Code Review 与测试验证（当前已完成 Diff、导入依赖影响分析、导出符号/签名语义 Review、相关测试选择、报告持久化、硬确认和启发式诊断；覆盖率和更精确的失败归因仍待补充）。
 3. Git 完整回滚 PR、冲突辅助解决和变更日志自动生成。
-4. 完整持久化对话、用户长期记忆和 RAG 知识库（当前已有当前工作区会话搜索、独立用户记忆 MVP、项目记忆与关键词 + 可选 Embedding 混合检索及本地重排；完整时间线、语义会话检索、独立向量数据库、远程重排、自动记忆抽取和多用户隔离仍待补）。
-5. AST、LSP、依赖图和调用链等深度代码理解。
-6. 并行子任务、多 Agent 协作和更强的模型语义拆解。
+4. 完整持久化对话和跨会话语义检索（当前已有受限会话搜索/回读、项目与用户记忆 MVP、关键词 + 可选 Embedding 混合检索及本地重排；独立向量数据库、远程重排、自动记忆抽取和多用户隔离仍待补）。
+5. LSP、类型系统语义、动态调用链和跨进程增量索引等深度代码理解。
+6. 主任务的真正并行执行、Implementer 子 Agent、可写工作树隔离和 Sakura OpenTUI 的 Multi-Agent 展示（当前 Multi-Agent v1 仅只读且仅 Pi TUI）。
 7. Token/费用的延迟/成功率指标、评测集和服务化部署。
 
 ## 5. 后续开发阶段建议
@@ -313,7 +362,7 @@ Sakura 以以下组合构成完整 Coding Agent：
 
 目标：把已确认的需求转成可检查、可追踪、按依赖推进的执行计划。
 
-当前增量已落地：`suggest_plan` 在需求确认后生成确定性的“理解 → 实现 → 验证 → Review”任务图；每条需求对应检查、实现和验证子任务，计划包含里程碑、作用范围、验收标准和依赖关系。`task_readiness` 根据依赖和状态返回当前任务、下一可执行任务、其他就绪任务及阻塞原因，并按规范化作用范围生成只读并行候选，遇到空范围、父子路径或通配范围时保持串行；`trace_requirements` 可进一步把需求、任务、变更文件、Review、回归测试和 Git 交付状态串起来，并报告未关联文件或 Review。提交计划时校验需求引用、任务引用、重复分配、依赖环和里程碑状态；更新子任务时同步里程碑状态，并继续保持单任务串行执行。当前新增 `inspect_symbols`，在安全工作区边界内索引 TypeScript/JavaScript 顶层符号、相对导入边和可解析的静态调用边，并支持确定性过滤、截断、刷新和会话内增量缓存；LSP、动态调用/方法分派、跨进程索引持久化、实际并行执行、多 Agent 协作和更强的模型语义拆解仍待补充。
+当前增量已落地：需求提交后，`suggest_plan` 生成确定性的“理解 → 实现 → 验证 → Review”任务图；每条需求对应检查、实现和验证子任务，计划包含里程碑、作用范围、验收标准和依赖关系。`task_readiness` 根据依赖和状态返回当前任务、下一可执行任务、其他就绪任务及阻塞原因，并按规范化作用范围生成只读并行候选，遇到空范围、父子路径或通配范围时保持串行；带类型的计划要求文件修改处于 `implement` 当前步骤、项目命令处于 `implement` 或 `test` 当前步骤。`trace_requirements` 可进一步把需求、任务、变更文件、Review、回归测试和 Git 交付状态串起来，并报告未关联文件或 Review。提交计划时校验需求引用、任务引用、重复分配、依赖环和里程碑状态；更新子任务时同步里程碑状态，并继续保持单任务串行执行。当前新增 `inspect_symbols`，在安全工作区边界内索引 TypeScript/JavaScript 顶层符号、相对导入边和可解析的静态调用边，并支持确定性过滤、截断、刷新和会话内增量缓存。Multi-Agent v1 已补充固定只读角色、最多 3 路并发、DAG 依赖、自动难度选模、硬预算、取消、Trace、stale lease 恢复和 Pi TUI 流式进度；主任务并行执行、Implementer/可写工作树、LSP、动态调用/方法分派、跨进程索引持久化和更强的模型语义拆解仍待补充。
 
 完成标准：
 
@@ -381,3 +430,4 @@ Sakura 以以下组合构成完整 Coding Agent：
 - 能运行 Bash 不等于已经具备自动测试和质量闭环。
 - 能读取 Git 库文件不等于已经实现安全的 Git 交付流程。
 - 有安全拦截不等于具备 OS 级沙箱。
+- Multi-Agent v1 的只读 Scout/Planner/Reviewer 和 Pi TUI 进度展示，不等于 Implementer、可写工作树、主任务并行执行或 Sakura OpenTUI 的 Multi-Agent 展示。

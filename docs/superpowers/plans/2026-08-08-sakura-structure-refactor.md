@@ -84,7 +84,7 @@ Pi InteractiveMode / Session
 - Create: `docs/architecture/sakura-architecture.md`
 - Test: `test/cli.test.ts`、`test/runtime-config.test.ts`（只运行，不改变行为）
 
-- [ ] **Step 1: 记录当前基线**
+- [x] **Step 1: 记录当前基线**
 
 Run:
 
@@ -96,15 +96,15 @@ pnpm test
 
 Expected: TypeScript 检查、构建成功，所有现有测试通过；把测试总数记录在本次重构提交说明中。
 
-- [ ] **Step 2: 写入架构图和边界表**
+- [x] **Step 2: 写入架构图和边界表**
 
 在 `docs/architecture/sakura-architecture.md` 中记录本计划的目标结构、启动链路、配置目录、工作区状态存储位置和 Pi/Sakura 边界。文档中的入口必须指向真实文件，例如 `src/main.ts`、`src/runtime/create-runtime.ts` 和 `src/workflow/extension.ts`。
 
-- [ ] **Step 3: 更新 README 的目录说明**
+- [x] **Step 3: 更新 README 的目录说明**
 
 只更新目录和职责描述，不改变安装、命令、配置和安全说明。明确标注 `src/pi/` 是 Pi 适配层，`src/workflow/` 是 Sakura 工作流层。
 
-- [ ] **Step 4: 验证文档没有泄露本机绝对路径**
+- [x] **Step 4: 验证文档没有泄露本机绝对路径**
 
 Run:
 
@@ -126,11 +126,11 @@ Expected: 无输出。
 - Modify: `src/workflow/extension.ts`（改成兼容 re-export，过渡期保留）
 - Test: `test/trace-extension.test.ts`、`test/model-routing-extension.test.ts`、`test/theme.test.ts`
 
-- [ ] **Step 1: 先增加适配层类型测试**
+- [x] **Step 1: 先增加适配层类型测试**
 
 把 Extension 所需的外部依赖收敛为一个显式对象，至少包含 `workspace`、`coordinator`、`persistThemeSettings`、`networkAgentDir`、`knowledgeStoreDir`、`traceStore`、`modelController`、`modelRouting` 和 `usageController`。测试只验证缺少可选依赖时不会注册对应能力，不改变工具名称。
 
-- [ ] **Step 2: 创建 `src/pi/types.ts`**
+- [x] **Step 2: 创建 `src/pi/types.ts`**
 
 将当前 `src/workflow/extension.ts` 中的 `SakuraExtensionOptions` 和 `SakuraModelController` 移入新文件。保持字段名称和可选性不变，并通过稳定导出供 `runtime/create-runtime.ts` 使用：
 
@@ -156,23 +156,23 @@ export interface SakuraPiExtensionOptions {
 }
 ```
 
-- [ ] **Step 3: 移动工具注册代码**
+- [x] **Step 3: 移动工具注册代码**
 
 将当前 `createSakuraExtension` 中 `registerProjectTool` 到 `registerGitTools` 的顺序移动到 `src/pi/register-tools.ts`，导出一个 `registerSakuraTools(pi, options)`。注册顺序和条件必须保持不变，尤其不能在没有 `knowledgeStoreDir` 或 `sessionHistory` 时注册相应工具。
 
-- [ ] **Step 4: 移动命令注册代码**
+- [x] **Step 4: 移动命令注册代码**
 
 将 `/sakura-status`、`/sakura-trace`、`/sakura-resume`、`/sakura-cancel`、`/sakura-usage`、`/theme`、`/sakura-model`、`/sakura-routing`、`/sakura-config` 和 `/sakura-history` 注册逻辑移动到 `src/pi/register-commands.ts`。该文件只接收 `pi`、`coordinator` 和显式 options，不直接读 `process.env`。
 
-- [ ] **Step 5: 移动生命周期处理**
+- [x] **Step 5: 移动生命周期处理**
 
 将 `before_agent_start`、`agent_start`、`turn_start`、`agent_end`、`agent_settled`、`model_select`、`input` 和工具门禁相关处理移动到 `src/pi/lifecycle.ts`。生命周期函数通过返回的控制器共享 `loopGuard`、`activeTrace` 和 fallback 状态，不使用模块级可变单例。
 
-- [ ] **Step 6: 保持组合根只有装配代码**
+- [x] **Step 6: 保持组合根只有装配代码**
 
 `src/pi/extension.ts` 只完成三件事：创建 workspace-bound 状态、调用 `registerSakuraTools`、调用 `registerSakuraCommands` 和 `registerSakuraLifecycle`。目标是将组合根控制在 200 行以内。
 
-- [ ] **Step 7: 切换 Runtime 入口并保留兼容出口**
+- [x] **Step 7: 切换 Runtime 入口并保留兼容出口**
 
 将 `src/runtime/create-runtime.ts` 的导入改为：
 
@@ -187,7 +187,7 @@ export { createSakuraExtension } from "../pi/extension.js";
 export type { SakuraModelController, SakuraPiExtensionOptions } from "../pi/types.js";
 ```
 
-- [ ] **Step 8: 运行适配层回归测试**
+- [x] **Step 8: 运行适配层回归测试**
 
 Run:
 
@@ -208,19 +208,19 @@ Expected: 工具注册数量、命令行为、主题切换、自动路由和 Tra
 - Modify: `src/workflow/coordinator.ts`
 - Test: `test/task-store.test.ts`、`test/requirements.test.ts`、`test/coordinator.test.ts`
 
-- [ ] **Step 1: 锁定稳定导出列表**
+- [x] **Step 1: 锁定稳定导出列表**
 
 保留以下导出名称不变：`TaskStateConflictError`、`TaskStore`、`sanitizeRequirementDraft`、`sanitizeTaskState`、`assertValidRequirementDraft`、`hashRequirements`、`sanitizeChangeImpactReport` 和 `sanitizeText`。先为这些导出增加现有行为断言，再移动实现。
 
-- [ ] **Step 2: 移动文件读写和锁逻辑**
+- [x] **Step 2: 移动文件读写和锁逻辑**
 
 将 `TaskStore`、`TaskStateConflictError`、路径哈希、proper-lockfile、CAS 写入和临时文件清理移动到 `src/workflow/state/store.ts`。该文件只能处理持久化，不负责需求字段语义校验。
 
-- [ ] **Step 3: 移动校验和清洗逻辑**
+- [x] **Step 3: 移动校验和清洗逻辑**
 
 将需求、任务状态、Review、Git、影响分析的校验/清洗函数移动到 `src/workflow/state/schema.ts`。该文件不能导入 Node 文件系统模块。
 
-- [ ] **Step 4: 创建稳定状态入口**
+- [x] **Step 4: 创建稳定状态入口**
 
 在 `src/workflow/state/index.ts` 统一导出状态类型和函数：
 
@@ -236,11 +236,11 @@ export {
 } from "./schema.js";
 ```
 
-- [ ] **Step 5: 将旧文件变成兼容门面**
+- [x] **Step 5: 将旧文件变成兼容门面**
 
 `src/workflow/task-store.ts` 只 re-export `src/workflow/state/index.ts`，不再包含锁逻辑或长校验实现。这样可以分批更新已有模块和测试，不会因为内部移动导致一次性修改所有 import。
 
-- [ ] **Step 6: 验证并发和安全边界**
+- [x] **Step 6: 验证并发和安全边界**
 
 Run:
 
@@ -263,11 +263,11 @@ Expected: CAS 冲突、锁释放失败、秘密清洗、状态篡改、权限和
 - Modify: `src/workflow/plan-tool.ts`
 - Test: `test/plan.test.ts`、`test/coordinator.test.ts`、`test/traceability.test.ts`
 
-- [ ] **Step 1: 固定计划模块的稳定导出**
+- [x] **Step 1: 固定计划模块的稳定导出**
 
 保留 `TaskPlanUpdate`、`TaskPlanReadinessItem`、`TaskPlanParallelGroup`、`TaskPlanReadiness`、`assertValidTaskPlan`、`isTaskPlan`、`sanitizeTaskPlan`、`updateTaskPlanItem`、`getTaskPlanReadiness`、`renderTaskPlanReadiness`、`renderTaskPlan` 和 `createTaskPlanFromRequirements`。
 
-- [ ] **Step 2: 按职责移动实现**
+- [x] **Step 2: 按职责移动实现**
 
 使用以下唯一归属：
 
@@ -279,11 +279,11 @@ factory.ts     -> createTaskPlanFromRequirements
 index.ts       -> 稳定 re-export
 ```
 
-- [ ] **Step 3: 保留 `plan.ts` 兼容门面**
+- [x] **Step 3: 保留 `plan.ts` 兼容门面**
 
 将原文件改为从 `src/workflow/plan/index.ts` re-export，`coordinator.ts`、`plan-tool.ts` 和测试暂时不需要同时改路径。
 
-- [ ] **Step 4: 运行计划回归测试**
+- [x] **Step 4: 运行计划回归测试**
 
 Run:
 
@@ -305,11 +305,11 @@ Expected: 计划验证、依赖排序、并行候选、渲染、Trace 映射和�
 - Modify: `docs/architecture/sakura-architecture.md`
 - Test: `test/cli.test.ts`、`test/runtime-config.test.ts`、`test/system-prompt.test.ts`
 
-- [ ] **Step 1: 统一入口命名**
+- [x] **Step 1: 统一入口命名**
 
 `src/main.ts` 只保留命令行参数处理、工作区解析、Sakura 目录初始化、Runtime 创建和 `InteractiveMode` 启动；不在入口中注册工具或实现工作流规则。
 
-- [ ] **Step 2: 检查反向依赖**
+- [x] **Step 2: 检查反向依赖**
 
 Run:
 
@@ -319,11 +319,11 @@ rg -n 'from "\.\./(main|runtime|pi)/|from "\.\./workflow/extension' src
 
 Expected: 能够明确列出依赖方向；`workflow` 不得反向导入 `main.ts`，领域模块不得导入 `InteractiveMode`。
 
-- [ ] **Step 3: 更新结构树和架构图**
+- [x] **Step 3: 更新结构树和架构图**
 
 README 只展示一级模块职责；详细文件映射放在 `docs/architecture/sakura-architecture.md`，避免 README 变成长篇实现文档。
 
-- [ ] **Step 4: 执行完整验证**
+- [x] **Step 4: 执行完整验证**
 
 Run:
 

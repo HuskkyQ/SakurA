@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createDevelopmentBranchName } from "../src/git/branch.js";
-import type { RequirementDraft } from "../src/workflow/types.js";
+import { createDevelopmentBranchName } from "../src/sakura/features/git/branch.js";
+import type { RequirementDraft } from "../src/sakura/workflow/types.js";
 
 const draft = (items: RequirementDraft["items"]): RequirementDraft => ({
   summary: "confirmed task",

@@ -6,10 +6,9 @@ import test from "node:test";
 
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import type { Tool, ToolCall } from "@earendil-works/pi-ai";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-
-import { ProjectMemoryStore } from "../src/memory/store.js";
-import { registerProjectMemoryTools } from "../src/memory/tool.js";
+import { ProjectMemoryStore } from "../src/sakura/features/memory/store.js";
+import { registerProjectMemoryTools } from "../src/sakura/features/memory/tool.js";
+import { createPiToolHarness } from "./helpers/pi-tool-host.js";
 
 const NOW = new Date("2026-08-04T00:00:00.000Z");
 
@@ -143,19 +142,14 @@ test("rejects tampered project memory records before returning them", async () =
 test("registers memory tools and requires confirmed durable writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-memory-tools-"));
   const workspace = join(root, "workspace");
-  const registered = new Map<string, ToolDefinition>();
-  const pi = {
-    registerTool(tool: ToolDefinition) {
-      registered.set(tool.name, tool);
-    },
-  };
+  const { tools, registry } = createPiToolHarness();
 
   try {
     await mkdir(workspace, { recursive: true });
-    registerProjectMemoryTools(pi as never, workspace, join(root, "agent"));
-    assert.deepEqual([...registered.keys()].sort(), ["memory_delete", "memory_save", "memory_search", "memory_status"]);
+    registerProjectMemoryTools(registry, workspace, join(root, "agent"));
+    assert.deepEqual([...tools.keys()].sort(), ["memory_delete", "memory_save", "memory_search", "memory_status"]);
 
-    const saveTool = registered.get("memory_save")!;
+    const saveTool = tools.get("memory_save")!;
     const invalidCall: ToolCall = {
       type: "toolCall",
       id: "memory-invalid",

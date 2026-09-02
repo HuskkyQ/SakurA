@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildTraceabilityReport, renderTraceabilityReport } from "../src/workflow/traceability.js";
-import { registerTraceabilityTool } from "../src/workflow/traceability-tool.js";
-import type { TaskState } from "../src/workflow/types.js";
+import { buildTraceabilityReport, renderTraceabilityReport } from "../src/sakura/workflow/traceability.js";
+import { registerTraceabilityTool } from "../src/sakura/workflow/traceability-tool.js";
+import { createPiToolHarness, toolText } from "./helpers/pi-tool-host.js";
+import type { TaskState } from "../src/sakura/workflow/types.js";
 
 const state: TaskState = {
   version: 1,
@@ -167,15 +168,11 @@ test("uses explicit Review requirement links when a finding file is outside the 
 });
 
 test("trace_requirements exposes the read-only report without persisting workflow state", async () => {
-  const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }>();
-  registerTraceabilityTool({
-    registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }) {
-      registered.set(tool.name, tool);
-    },
-  } as never, { snapshot: state } as never);
+  const { tools, registry } = createPiToolHarness();
+  registerTraceabilityTool(registry, { snapshot: state } as never);
 
-  assert.ok(registered.has("trace_requirements"));
-  const result = await registered.get("trace_requirements")!.execute();
-  assert.match(result.content[0]?.text ?? "", /需求追踪/);
+  assert.ok(tools.has("trace_requirements"));
+  const result = await tools.get("trace_requirements")!.execute("trace", {}, undefined, undefined, {} as never);
+  assert.match(toolText(result), /需求追踪/);
   assert.equal((result.details as { commitSha?: string }).commitSha, "abc123");
 });

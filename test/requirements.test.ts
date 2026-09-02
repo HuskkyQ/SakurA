@@ -6,13 +6,12 @@ import test from "node:test";
 
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import type { Tool, ToolCall } from "@earendil-works/pi-ai";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-
-import { renderRequirements } from "../src/requirements/render.js";
-import { registerRequirementsTool } from "../src/requirements/tool.js";
-import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import { TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft } from "../src/workflow/types.js";
+import { renderRequirements } from "../src/sakura/features/requirements/render.js";
+import { registerRequirementsTool } from "../src/sakura/features/requirements/tool.js";
+import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
+import { TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { RequirementDraft } from "../src/sakura/workflow/types.js";
+import { createPiToolHarness } from "./helpers/pi-tool-host.js";
 
 const draft: RequirementDraft = {
   summary: "修复图片中的问题并增加筛选能力。",
@@ -141,15 +140,11 @@ test("normalizes Unicode line and bidi controls without changing Chinese text", 
 test("registers and executes structured requirement intake", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-requirements-"));
   const coordinator = await TaskCoordinator.load(join(root, "workspace"), new TaskStore(join(root, "tasks")));
-  let registered: ToolDefinition | undefined;
-  const pi = {
-    registerTool(tool: ToolDefinition) {
-      registered = tool;
-    },
-  };
+  const { tools, registry } = createPiToolHarness();
 
   try {
-    registerRequirementsTool(pi as never, coordinator);
+    registerRequirementsTool(registry, coordinator);
+    const registered = tools.get("submit_requirements");
     assert.equal(registered?.name, "submit_requirements");
     assert.equal(registered?.executionMode, "sequential");
     assert.equal(

@@ -16,7 +16,7 @@ import {
   selectSakuraRoute,
   selectStrategyModel,
   type SakuraRoutingConfig,
-} from "../src/runtime/model-routing.js";
+} from "../src/pi/model-routing.js";
 
 function model(provider: string, id: string, name = id, overrides: Partial<Model<Api>> = {}): Model<Api> {
   return {

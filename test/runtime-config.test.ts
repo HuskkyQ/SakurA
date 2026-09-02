@@ -8,7 +8,7 @@ import {
   initializeSakuraAgentDir,
   initializeSakuraSkills,
   resolveSakuraAgentDir,
-} from "../src/runtime/config.js";
+} from "../src/sakura/runtime/config.js";
 
 test("initializes Sakura config by copying Pi settings without copying runtime resources", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-config-"));
@@ -66,6 +66,20 @@ test("resolves Sakura config from its own environment variable", () => {
     resolveSakuraAgentDir({ SAKURA_AGENT_DIR: "~/custom-sakura" }, "/Users/tester"),
     "/Users/tester/custom-sakura",
   );
+});
+
+test("rejects using the Pi agent directory as Sakura's agent directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sakura-config-"));
+  const sharedDir = join(root, "shared-agent");
+
+  try {
+    await assert.rejects(
+      initializeSakuraAgentDir(sharedDir, sharedDir),
+      /Sakura and Pi agent directories must be different/u,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("does not repopulate deleted Sakura config after the first initialization", async () => {

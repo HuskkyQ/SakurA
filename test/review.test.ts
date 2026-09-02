@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { analyzeChangeImpact, collectReviewSnapshot, runProjectChecks } from "../src/review/service.js";
+import { analyzeChangeImpact, collectReviewSnapshot, runProjectChecks } from "../src/sakura/features/review/service.js";
 
 const execFile = promisify(execFileCallback);
 

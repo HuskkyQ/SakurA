@@ -4,8 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-
 import {
   TAVILY_API_KEYS_URL,
   TAVILY_API_URL,
@@ -14,8 +12,9 @@ import {
   loadTavilyApiKey,
   saveTavilyApiKey,
   searchTavily,
-} from "../src/network/client.js";
-import { registerWebTools } from "../src/network/tool.js";
+} from "../src/sakura/features/network/client.js";
+import { registerWebTools } from "../src/sakura/features/network/tool.js";
+import { createPiToolHarness } from "./helpers/pi-tool-host.js";
 
 test("provides official Tavily setup guidance when search credentials are missing", () => {
   const message = tavilySearchSetupMessage();
@@ -46,17 +45,12 @@ test("persists a Tavily key inside Sakura's private agent directory", async () =
 
 test("prompts for a missing Tavily key once, persists it, and retries the search", async () => {
   const root = await mkdtemp(join(tmpdir(), "sakura-network-prompt-"));
-  const registered = new Map<string, ToolDefinition>();
-  let inputCalls = 0;
   const notifications: string[] = [];
-  const pi = {
-    registerTool(tool: ToolDefinition) {
-      registered.set(tool.name, tool);
-    },
-  };
+  let inputCalls = 0;
+  const { tools, registry } = createPiToolHarness();
 
   try {
-    registerWebTools(pi as never, {
+    registerWebTools(registry, {
       agentDir: root,
       env: {},
       search: async (_query: string, options: { apiKey: string }) => ({
@@ -75,7 +69,7 @@ test("prompts for a missing Tavily key once, persists it, and retries the search
         },
       },
     };
-    const searchTool = registered.get("web_search")!;
+    const searchTool = tools.get("web_search")!;
     const first = await searchTool.execute("search-1", { query: "Sakura" }, undefined, undefined, context as never);
     const second = await searchTool.execute("search-2", { query: "Sakura" }, undefined, undefined, context as never);
 
@@ -91,14 +85,10 @@ test("prompts for a missing Tavily key once, persists it, and retries the search
 });
 
 test("returns setup guidance without prompting in non-interactive mode", async () => {
-  const registered = new Map<string, ToolDefinition>();
-  registerWebTools({
-    registerTool(tool: ToolDefinition) {
-      registered.set(tool.name, tool);
-    },
-  } as never, { env: {} });
+  const { tools, registry } = createPiToolHarness();
+  registerWebTools(registry, { env: {} });
 
-  const result = await registered.get("web_search")!.execute(
+  const result = await tools.get("web_search")!.execute(
     "search-print",
     { query: "Sakura" },
     undefined,

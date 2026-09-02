@@ -4,8 +4,8 @@ import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
-import { createSakuraExtension } from "../src/workflow/extension.js";
-import type { SakuraModelRoutingController } from "../src/runtime/model-routing.js";
+import { createSakuraExtension } from "../src/pi/compatibility.js";
+import type { SakuraModelRoutingController } from "../src/pi/model-routing.js";
 
 function model(provider: string, id: string): Model<Api> {
   return {

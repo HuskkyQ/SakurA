@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createTaskPlanFromRequirements, getTaskPlanReadiness, isTaskPlan, renderTaskPlan, renderTaskPlanReadiness, updateTaskPlanItem } from "../src/workflow/plan.js";
-import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import { registerPlanTools } from "../src/workflow/plan-tool.js";
-import { registerTaskReadinessTool } from "../src/workflow/task-readiness-tool.js";
-import { TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, TaskPlan } from "../src/workflow/types.js";
+import { createTaskPlanFromRequirements, getTaskPlanReadiness, isTaskPlan, renderTaskPlan, renderTaskPlanReadiness, updateTaskPlanItem } from "../src/sakura/workflow/plan.js";
+import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
+import { registerPlanTools } from "../src/sakura/workflow/plan-tool.js";
+import { registerTaskReadinessTool } from "../src/sakura/workflow/task-readiness-tool.js";
+import { createPiToolContext, createPiToolHarness, toolText } from "./helpers/pi-tool-host.js";
+import { TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { RequirementDraft, TaskPlan } from "../src/sakura/workflow/types.js";
 
 const completeDraft: RequirementDraft = {
   summary: "Implement saved requirements.",
@@ -211,20 +212,15 @@ test("keeps milestone status aligned with subtask progress and rejects broken mi
 
 test("suggest_plan exposes the deterministic decomposition before submission", async () => {
   const { root, coordinator } = await createCoordinator();
-  const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }> }> }>();
+  const { tools, registry } = createPiToolHarness();
 
   try {
     await confirmRequirements(coordinator);
-    registerPlanTools({
-      registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }> }> }) {
-        registered.set(tool.name, tool);
-      },
-    } as never, coordinator);
-    assert.ok(registered.has("suggest_plan"));
-    const execute = registered.get("suggest_plan")!.execute as unknown as (id: string, params: Record<string, never>) => Promise<{ content: Array<{ type: string; text?: string }> }>;
-    const result = await execute("suggest", {});
-    assert.match(result.content[0]?.text ?? "", /里程碑/u);
-    assert.match(result.content[0]?.text ?? "", /inspect-BUG-1/u);
+    registerPlanTools(registry, coordinator);
+    assert.ok(tools.has("suggest_plan"));
+    const result = await tools.get("suggest_plan")!.execute("suggest", {}, undefined, undefined, createPiToolContext());
+    assert.match(toolText(result), /里程碑/u);
+    assert.match(toolText(result), /inspect-BUG-1/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -255,17 +251,13 @@ test("finds the current task, serial next task, ready tasks, and dependency bloc
 
 test("task_readiness exposes a read-only execution hint", async () => {
   const generated = createTaskPlanFromRequirements(completeDraft, 1);
-  const registered = new Map<string, { execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }>();
-  registerTaskReadinessTool({
-    registerTool(tool: { name: string; execute: (...args: never[]) => Promise<{ content: Array<{ type: string; text?: string }>; details?: unknown }> }) {
-      registered.set(tool.name, tool);
-    },
-  } as never, { snapshot: { plan: generated } } as never);
+  const { tools, registry } = createPiToolHarness();
+  registerTaskReadinessTool(registry, { snapshot: { plan: generated } } as never);
 
-  const tool = registered.get("task_readiness");
+  const tool = tools.get("task_readiness");
   assert.ok(tool);
-  const result = await tool.execute();
-  assert.match(result.content[0]?.text ?? "", /下一任务/u);
+  const result = await tool.execute("readiness", {}, undefined, undefined, createPiToolContext());
+  assert.match(toolText(result), /下一任务/u);
   assert.equal((result.details as { next?: { id: string } }).next?.id, "inspect-BUG-1");
 });
 

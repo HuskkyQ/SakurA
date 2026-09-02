@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { decideToolCall } from "../src/workflow/policy.js";
-import { TaskCoordinator } from "../src/workflow/coordinator.js";
-import type { CheckRunResult } from "../src/review/service.js";
+import { decideToolCall } from "../src/sakura/workflow/policy.js";
+import { TaskCoordinator } from "../src/sakura/workflow/coordinator.js";
+import type { CheckRunResult } from "../src/sakura/features/review/service.js";
 import type {
   GitCommitResult,
   GitMergeResult,
@@ -15,9 +15,9 @@ import type {
   GitPullRequestResult,
   GitPushResult,
   GitRollbackResult,
-} from "../src/git/service.js";
-import { TaskStateConflictError, TaskStore } from "../src/workflow/task-store.js";
-import type { RequirementDraft, ReviewReport, TaskPlan, TaskState } from "../src/workflow/types.js";
+} from "../src/sakura/features/git/service.js";
+import { TaskStateConflictError, TaskStore } from "../src/sakura/workflow/task-store.js";
+import type { RequirementDraft, ReviewReport, TaskPlan, TaskState } from "../src/sakura/workflow/types.js";
 
 class FailingTaskStore extends TaskStore {
   failSaves = false;

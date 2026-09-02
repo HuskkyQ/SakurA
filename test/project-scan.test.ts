@@ -7,10 +7,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-
-import { isWithinWorkspace, scanProject } from "../src/project-analysis/scan.js";
-import { registerProjectTool } from "../src/project-analysis/tool.js";
+import { isWithinWorkspace, scanProject } from "../src/sakura/features/project-analysis/scan.js";
+import { registerProjectTool } from "../src/sakura/features/project-analysis/tool.js";
+import { createPiToolHarness } from "./helpers/pi-tool-host.js";
 
 const execFile = promisify(execFileCallback);
 
@@ -283,11 +282,11 @@ test("registers project inspection without a model-controlled workspace path", a
   const root = await mkdtemp(join(tmpdir(), "sakura-project-tool-"));
   await writeFile(join(root, "README.md"), "# Example");
   await writeFile(join(root, "package.json"), "{}");
-  let registered: ToolDefinition | undefined;
-  const pi = { registerTool(tool: ToolDefinition) { registered = tool; } };
+  const { tools, registry } = createPiToolHarness();
 
   try {
-    registerProjectTool(pi as never, root);
+    registerProjectTool(registry, root);
+    const registered = tools.get("inspect_project");
     assert.equal(registered?.name, "inspect_project");
     assert.equal(registered?.label, "Inspect Project");
     assert.equal(registered?.description, "Return a bounded project tree and manifest list. Use this before explaining an unfamiliar project.");
